@@ -13,7 +13,7 @@ export function Footer() {
             <span className="font-display text-xl font-bold tracking-widest text-white">墨刻</span>
           </div>
           <p className="max-w-md text-sm leading-6 text-[#aaa9a1]">
-            一个诚实、轻量的公众号排版工具。没有套餐墙，不上传你的文章，也不替内容制造虚假的成功承诺。
+            一个轻量的 AI 公众号排版工具。默认 Agnes，可切换多种服务商；没有套餐墙，也不替内容制造虚假的成功承诺。
           </p>
         </div>
         <div className="flex flex-col items-start gap-3 text-sm sm:items-end">
@@ -24,7 +24,7 @@ export function Footer() {
           </nav>
           <p className="flex items-center gap-1.5 text-xs text-[#85877f]">
             <ShieldCheck className="h-3.5 w-3.5" />
-            内容默认只保存在当前浏览器
+            草稿本地保存，AI Key 仅当次使用且不存储
           </p>
         </div>
       </div>

@@ -2,7 +2,6 @@ import Link from "next/link";
 import {
   ArrowRight,
   Check,
-  Clipboard,
   Feather,
   LayoutTemplate,
   LockKeyhole,
@@ -15,7 +14,7 @@ import { Footer } from "@/components/layout/footer";
 
 const promises = [
   { icon: LockKeyhole, label: "无需注册登录" },
-  { icon: Clipboard, label: "富文本一键复制" },
+  { icon: Sparkles, label: "AI 按版式一键排版" },
   { icon: MonitorSmartphone, label: "手机效果实时预览" },
   { icon: Check, label: "永久免费 · 无水印" },
 ];
@@ -28,8 +27,8 @@ const steps = [
   },
   {
     number: "02",
-    title: "挑一种版式",
-    description: "不是堆素材，而是控制字体、留白、标题和引用，让整篇文章保持一致。",
+    title: "选版式，交给 AI",
+    description: "选择目标版式和服务商，AI 会整理标题、段落、重点与引用，同时保留原意。",
   },
   {
     number: "03",
@@ -59,7 +58,7 @@ export default function HomePage() {
             <div className="relative z-10">
               <div className="reveal mb-6 inline-flex items-center gap-2 border border-[#d4cbbb] bg-[#fffdf8]/80 px-3 py-1.5 text-xs font-semibold text-[#5b5e56]">
                 <span className="h-2 w-2 rounded-full bg-[#d64b2a]" />
-                免费使用 · 不用登录 · 内容留在本机
+                免费使用 · 不用登录 · 默认 Agnes AI
               </div>
               <h1 className="reveal reveal-delay-1 font-display text-[2.9rem] font-bold leading-[1.13] tracking-tight text-[#1f211d] sm:text-6xl lg:text-[4.5rem]">
                 把文章粘进来，
@@ -72,7 +71,7 @@ export default function HomePage() {
                 </span>
               </h1>
               <p className="reveal reveal-delay-2 mt-8 max-w-xl text-base leading-8 text-[#62655d] sm:text-lg">
-                墨刻只做一件事：把普通原稿整理成一篇舒服、克制、可以直接发布的公众号文章。没有套餐墙，也没有用不上的复杂后台。
+                粘贴原稿、选择版式，AI 自动整理标题、段落、重点和引用。默认使用 Agnes，也可切换 OpenAI、DeepSeek、Claude、Gemini 或自定义兼容服务。
               </p>
               <div className="reveal reveal-delay-2 mt-9 flex flex-col gap-3 sm:flex-row">
                 <Link
@@ -260,7 +259,7 @@ export default function HomePage() {
               不注册、不限篇数、不加水印
             </h2>
             <p className="mx-auto mt-6 max-w-2xl text-sm leading-7 text-[#666960]">
-              墨刻的排版、预览、标题灵感和导出能力全部开放。我们不声称预测阅读量，也不会把本地规则包装成昂贵的 AI。
+              墨刻的 AI 排版、实时预览、标题灵感和导出能力全部开放。草稿保存在本机；使用 AI 时，只将当前原稿发送给你选择的服务商。
             </p>
             <Link
               href="/editor"

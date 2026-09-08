@@ -25,7 +25,7 @@ export function Header() {
           </span>
           <span>
             <span className="block font-display text-xl font-bold leading-5 tracking-widest">墨刻</span>
-            <span className="hidden text-[10px] tracking-[0.22em] text-[#bfc0b8] sm:block">免费公众号排版</span>
+            <span className="hidden text-[10px] tracking-[0.22em] text-[#bfc0b8] sm:block">AI 公众号排版</span>
           </span>
         </Link>
 

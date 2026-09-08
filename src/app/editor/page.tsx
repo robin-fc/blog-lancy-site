@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
+  Bot,
   Check,
   ChevronDown,
   Clipboard,
@@ -15,12 +16,14 @@ import {
   LockKeyhole,
   RotateCcw,
   Sparkles,
+  Undo2,
   WandSparkles,
 } from "lucide-react";
 import { Header } from "@/components/layout/header";
 import { Button } from "@/components/ui/button";
 import { TiptapEditor } from "@/components/editor/tiptap-editor";
 import { PhonePreview } from "@/components/editor/phone-preview";
+import { AIProviderDialog } from "@/components/editor/ai-provider-dialog";
 import { useEditorStore } from "@/store/editor";
 import { builtInStylePacks } from "@/lib/styles";
 import { cn } from "@/lib/utils";
@@ -29,9 +32,24 @@ import {
   downloadFile,
   exportToWechatHTML,
 } from "@/lib/export";
+import {
+  DEFAULT_AI_PROVIDER_CONFIG,
+  getAIProvider,
+  type AIProviderConfig,
+} from "@/lib/ai-providers";
 
 type ToolAction = "polish" | "expand" | "simplify" | "format";
 type SaveState = "saving" | "saved";
+
+interface AILayoutResult {
+  title: string;
+  html: string;
+  summary: string;
+  changes: string[];
+  provider: string;
+  model: string;
+  durationMs: number;
+}
 
 const starterTitle = "好的排版，是让文字被看见";
 const starterContent =
@@ -91,9 +109,15 @@ function EditorWorkspace() {
   const initialized = useRef(false);
   const exportMenuRef = useRef<HTMLDivElement>(null);
   const [mobileView, setMobileView] = useState<"edit" | "preview">("edit");
-  const [activePanel, setActivePanel] = useState<"styles" | "tools">("styles");
+  const [activePanel, setActivePanel] = useState<"ai" | "styles">("ai");
   const [saveState, setSaveState] = useState<SaveState>("saved");
   const [toolLoading, setToolLoading] = useState<ToolAction | null>(null);
+  const [aiLoading, setAILoading] = useState(false);
+  const [aiResult, setAIResult] = useState<AILayoutResult | null>(null);
+  const [aiBackup, setAIBackup] = useState<{ title: string; content: string } | null>(null);
+  const [providerConfig, setProviderConfig] = useState<AIProviderConfig>(
+    DEFAULT_AI_PROVIDER_CONFIG,
+  );
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [toast, setToast] = useState("");
 
@@ -128,6 +152,23 @@ function EditorWorkspace() {
     };
     document.addEventListener("mousedown", closeMenu);
     return () => document.removeEventListener("mousedown", closeMenu);
+  }, []);
+
+  useEffect(() => {
+    let nextConfig: AIProviderConfig | null = null;
+    try {
+      const saved = window.localStorage.getItem("moko-ai-provider");
+      if (!saved) return;
+      const parsed = JSON.parse(saved) as AIProviderConfig;
+      if (!getAIProvider(parsed.providerId)) return;
+      nextConfig = { ...parsed, apiKey: undefined };
+    } catch {
+      window.localStorage.removeItem("moko-ai-provider");
+    }
+    if (!nextConfig) return;
+    const loadedConfig = nextConfig;
+    const timer = window.setTimeout(() => setProviderConfig(loadedConfig), 0);
+    return () => window.clearTimeout(timer);
   }, []);
 
   const showToast = (message: string) => {
@@ -166,6 +207,58 @@ function EditorWorkspace() {
     } finally {
       setToolLoading(null);
     }
+  };
+
+  const handleProviderSave = (nextConfig: AIProviderConfig) => {
+    setProviderConfig(nextConfig);
+    const persisted = { ...nextConfig };
+    delete persisted.apiKey;
+    window.localStorage.setItem("moko-ai-provider", JSON.stringify(persisted));
+    showToast("AI 服务商已切换为 " + (getAIProvider(nextConfig.providerId)?.shortName || "自定义"));
+  };
+
+  const handleAILayout = async () => {
+    if (content.replace(/<[^>]+>/g, "").trim().length < 10) {
+      showToast("请至少输入 10 个字的正文");
+      return;
+    }
+
+    setAILoading(true);
+    setAIResult(null);
+    setAIBackup({ title, content });
+    try {
+      const response = await fetch("/api/ai/layout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title,
+          content,
+          templateId: stylePackId,
+          provider: providerConfig,
+        }),
+      });
+      const data = (await response.json()) as AILayoutResult & { error?: string };
+      if (!response.ok) throw new Error(data.error || "AI 排版失败");
+
+      setTitle(data.title || title);
+      setContent(data.html);
+      setAIResult(data);
+      showToast("AI 排版完成，可继续编辑或撤销");
+    } catch (error) {
+      setAIBackup(null);
+      showToast(error instanceof Error ? error.message : "AI 排版失败");
+    } finally {
+      setAILoading(false);
+    }
+  };
+
+  const handleUndoAI = () => {
+    if (!aiBackup) return;
+    setTitle(aiBackup.title);
+    setContent(aiBackup.content);
+    setAIBackup(null);
+    setAIResult(null);
+    showToast("已恢复 AI 排版前的原稿");
   };
 
   const handleCopy = async () => {
@@ -241,6 +334,15 @@ function EditorWorkspace() {
               <RotateCcw className="h-4 w-4" />
               新建
             </Button>
+            <Button size="sm" onClick={handleAILayout} disabled={aiLoading}>
+              {aiLoading ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <WandSparkles className="h-4 w-4" />
+              )}
+              <span className="hidden sm:inline">{aiLoading ? "AI 排版中" : "AI 一键排版"}</span>
+              <span className="sm:hidden">AI 排版</span>
+            </Button>
             <div className="relative" ref={exportMenuRef}>
               <Button
                 variant="outline"
@@ -270,7 +372,7 @@ function EditorWorkspace() {
                 </div>
               )}
             </div>
-            <Button size="sm" onClick={handleCopy}>
+            <Button variant="secondary" size="sm" onClick={handleCopy}>
               <Clipboard className="h-4 w-4" />
               <span className="hidden sm:inline">复制到公众号</span>
               <span className="sm:hidden">复制</span>
@@ -311,6 +413,18 @@ function EditorWorkspace() {
         )}>
           <div className="flex border-b border-[#d2cabb]">
             <button
+              onClick={() => setActivePanel("ai")}
+              className={cn(
+                "flex flex-1 items-center justify-center gap-1.5 py-3 text-xs font-bold",
+                activePanel === "ai"
+                  ? "border-b-2 border-[#d64b2a] bg-[#fffdf8] text-[#b33c23]"
+                  : "text-[#73766d]",
+              )}
+            >
+              <WandSparkles className="h-4 w-4" />
+              AI 排版
+            </button>
+            <button
               onClick={() => setActivePanel("styles")}
               className={cn(
                 "flex flex-1 items-center justify-center gap-1.5 py-3 text-xs font-bold",
@@ -321,18 +435,6 @@ function EditorWorkspace() {
             >
               <LayoutTemplate className="h-4 w-4" />
               版式
-            </button>
-            <button
-              onClick={() => setActivePanel("tools")}
-              className={cn(
-                "flex flex-1 items-center justify-center gap-1.5 py-3 text-xs font-bold",
-                activePanel === "tools"
-                  ? "border-b-2 border-[#d64b2a] bg-[#fffdf8] text-[#b33c23]"
-                  : "text-[#73766d]",
-              )}
-            >
-              <WandSparkles className="h-4 w-4" />
-              文字工具
             </button>
           </div>
 
@@ -369,28 +471,88 @@ function EditorWorkspace() {
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-1">
-                {toolOptions.map((tool) => (
-                  <button
-                    key={tool.action}
-                    onClick={() => handleTool(tool.action)}
-                    disabled={toolLoading !== null}
-                    className="rounded-md border border-[#d4cdbf] bg-[#fffdf8] p-3 text-left transition-colors hover:border-[#b33c23] hover:bg-white disabled:opacity-50"
+              <div>
+                <div className="rounded-md border border-[#d8c0b5] bg-[#fff7f2] p-4">
+                  <p className="mb-1 flex items-center gap-2 font-display text-lg font-bold text-[#8f321f]">
+                    <Bot className="h-5 w-5" />
+                    一键智能排版
+                  </p>
+                  <p className="text-[11px] leading-5 text-[#7a625b]">
+                    AI 会读取原稿，按当前「
+                    {builtInStylePacks.find((style) => style.id === stylePackId)?.name || "默认"}
+                    」版式重组标题、段落、重点和引用。
+                  </p>
+                  <div className="mt-3">
+                    <AIProviderDialog config={providerConfig} onSave={handleProviderSave} />
+                  </div>
+                  <Button
+                    className="mt-3 w-full"
+                    onClick={handleAILayout}
+                    disabled={aiLoading}
                   >
-                    <span className="mb-1 flex items-center gap-2 font-display text-base font-bold">
-                      {toolLoading === tool.action ? (
-                        <Loader2 className="h-4 w-4 animate-spin text-[#d64b2a]" />
-                      ) : (
-                        <Sparkles className="h-4 w-4 text-[#d64b2a]" />
-                      )}
-                      {tool.title}
-                    </span>
-                    <span className="block text-[10px] leading-4 text-[#85877f]">{tool.description}</span>
-                  </button>
-                ))}
-                <p className="col-span-full mt-2 flex items-start gap-1.5 text-[10px] leading-4 text-[#85877f]">
+                    {aiLoading ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <WandSparkles className="h-4 w-4" />
+                    )}
+                    {aiLoading ? "正在理解并排版..." : "按当前版式一键排版"}
+                  </Button>
+                  {aiBackup && (
+                    <Button variant="ghost" size="sm" className="mt-2 w-full" onClick={handleUndoAI}>
+                      <Undo2 className="h-4 w-4" />
+                      撤销本次 AI 排版
+                    </Button>
+                  )}
+                </div>
+
+                {aiResult && (
+                  <div className="mt-3 rounded-md border border-[#ccd6c9] bg-[#f0f4ed] p-3 text-[11px] leading-5 text-[#536154]">
+                    <p className="font-bold">{aiResult.summary}</p>
+                    <p className="mt-1 text-[10px] text-[#778078]">
+                      {getAIProvider(providerConfig.providerId)?.shortName || providerConfig.providerId}
+                      {" · "}
+                      {aiResult.model}
+                      {" · "}
+                      {(aiResult.durationMs / 1000).toFixed(1)} 秒
+                    </p>
+                    {aiResult.changes.length > 0 && (
+                      <ul className="mt-2 list-inside list-disc">
+                        {aiResult.changes.slice(0, 4).map((change) => (
+                          <li key={change}>{change}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+
+                <div className="my-4 flex items-center gap-2 text-[10px] font-bold tracking-[0.15em] text-[#92948c]">
+                  <span className="h-px flex-1 bg-[#d7d0c3]" />
+                  本地小工具
+                  <span className="h-px flex-1 bg-[#d7d0c3]" />
+                </div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-1">
+                  {toolOptions.map((tool) => (
+                    <button
+                      key={tool.action}
+                      onClick={() => handleTool(tool.action)}
+                      disabled={toolLoading !== null || aiLoading}
+                      className="rounded-md border border-[#d4cdbf] bg-[#fffdf8] p-3 text-left transition-colors hover:border-[#b33c23] hover:bg-white disabled:opacity-50"
+                    >
+                      <span className="mb-1 flex items-center gap-2 font-display text-base font-bold">
+                        {toolLoading === tool.action ? (
+                          <Loader2 className="h-4 w-4 animate-spin text-[#d64b2a]" />
+                        ) : (
+                          <Sparkles className="h-4 w-4 text-[#d64b2a]" />
+                        )}
+                        {tool.title}
+                      </span>
+                      <span className="block text-[10px] leading-4 text-[#85877f]">{tool.description}</span>
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-3 flex items-start gap-1.5 text-[10px] leading-4 text-[#85877f]">
                   <LockKeyhole className="mt-0.5 h-3 w-3 shrink-0" />
-                  这些工具在浏览器内按规则处理文字，不会上传正文。
+                  AI 排版会把原稿和当次 Key 即时转发给所选服务商；Key 不会被本站保存。本地小工具不会上传正文。
                 </p>
               </div>
             )}

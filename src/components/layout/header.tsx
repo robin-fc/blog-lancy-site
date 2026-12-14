@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 
 const navItems = [
   { href: "/editor", label: "创作台" },
-  { href: "/title-generator", label: "标题灵感" },
+  { href: "/guide", label: "使用说明" },
   { href: "/templates", label: "版式样本" },
 ];
 
@@ -25,7 +25,7 @@ export function Header() {
           </span>
           <span>
             <span className="block font-display text-xl font-bold leading-5 tracking-widest">墨刻</span>
-            <span className="hidden text-[10px] tracking-[0.22em] text-[#bfc0b8] sm:block">AI 公众号排版</span>
+            <span className="hidden text-[10px] tracking-[0.22em] text-[#bfc0b8] sm:block">公众号文章排版</span>
           </span>
         </Link>
 
@@ -52,7 +52,7 @@ export function Header() {
             href="/editor"
             className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#d64b2a] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#bf4024]"
           >
-            免费排一篇
+            开始排版
             <ArrowUpRight className="h-4 w-4" />
           </Link>
         </div>
@@ -86,7 +86,7 @@ export function Header() {
               onClick={() => setOpen(false)}
               className="mt-2 flex items-center justify-center gap-2 rounded-md bg-[#d64b2a] px-4 py-3 text-sm font-semibold text-white"
             >
-              免费排一篇
+              开始排版
               <ArrowUpRight className="h-4 w-4" />
             </Link>
           </nav>

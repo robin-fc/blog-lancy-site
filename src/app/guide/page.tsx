@@ -1,0 +1,16 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { Header } from "@/components/layout/header";
+import { Footer } from "@/components/layout/footer";
+export const metadata: Metadata = { title: "使用、隐私与自托管说明", alternates: { canonical: "/guide" } };
+export default function Guide() {
+  return <><Header /><main id="main-content" className="mx-auto max-w-3xl space-y-9 px-5 py-12 text-sm leading-8"><h1 className="text-3xl font-semibold">使用、隐私与自托管</h1>
+    <section><h2 className="mb-3 text-xl font-semibold">把一篇文章排好</h2><ol className="list-decimal space-y-2 pl-5"><li>进入创作台，粘贴富文本、直接写作，或选择「导入 Markdown」。Markdown 第一行一级标题会作为文章标题。支持段落、标题、列表、引用、链接、代码与图片，暂不支持表格、脚注。</li><li>用工具栏调整结构，选择基础版式。版式不改写原文。在手机预览中检查标题层级、留白和图片。</li><li>点击「复制到公众号」，到微信公众平台正文区粘贴。工具导出内联样式，微信仍可能重新处理图片和链接，发布前需实际检查。</li><li>剪贴板被拒绝时，下载 HTML，在浏览器中打开文件，选中正文再复制。Markdown 适合跨工具继续写作，JSON 用于恢复草稿。</li></ol></section>
+    <section><h2 className="mb-3 text-xl font-semibold">本机草稿与恢复</h2><p>标题、正文、版式和最近 5 次替换前版本保存在本浏览器 localStorage。新建、导入和应用 AI 前会保留当前版本。重载页面可恢复当前草稿；「恢复备份」可以回到替换前。浏览器清理存储、隐私模式、空间不足都会影响保存。保存失败会明确提示，请下载 JSON 备份。</p><p>草稿不上传到本站数据库，没有帐号或云同步要求。仅在一个标签页编辑，避免多页覆盖。共享设备请先下载备份，再通过浏览器站点设置清除此站点数据。复制会改写系统剪贴板。</p></section>
+    <section><h2 className="mb-3 text-xl font-semibold">可选 AI 与数据外发</h2><p>仅支持 OpenAI Chat Completions 兼容接口。由用户自行选择服务商、Base URL、模型和 API Key，配置仅保留在页面内存，刷新或关闭后清除。下载的草稿不包含模型配置或 Key。可以随时点击「清除 Key」。本站不提供默认 Key，也不注入运营者环境变量 Key。</p><p>点击生成预览才会将当前正文、模型名和 Key 从浏览器直接发送到所选接口，服务商可能记录正文并收费。请先阅读对方隐私政策。结果先展示，应用后会备份原稿；生成失败、取消、超时不会替换原稿。核对事实后再发布。含图片稿件暂不支持全文 AI 辅助，避免模型改变图片位置；请先整理文字，再插入图片。接口响应接收上限为 256 KB，模型正文上限 60000 字符。</p><p>接口须允许你站点来源的 CORS 请求。公开接口只支持 HTTPS；本地模型可选择「本地直连」，只接受 localhost / 127.0.0.1 / [::1]。HTTPS 页面访问 HTTP 本地服务可能被浏览器混合内容或本地网络权限策略阻止。本站不提供自定义服务端代理，不能通过本站探测内网。</p></section>
+    <section><h2 className="mb-3 text-xl font-semibold">图片与内容安全</h2><p>粘贴、导入、恢复、AI 返回及导出均按允许列表清理 HTML，去掉脚本、事件、任意样式和不安全地址。预览在无脚本权限的沙箱 iframe 中展示，复用导出样式。本地图片仅接收 PNG、JPEG、GIF、WebP，最大 1 MB，以数据嵌入草稿；图片过多可能耗尽浏览器存储。公网 HTTPS 图片会由浏览器直接请求图片来源，可能向来源暴露 IP；请仅使用可信来源。微信粘贴后可能需要重新上传图片。</p></section>
+    <section><h2 className="mb-3 text-xl font-semibold">自托管</h2><p>本项目含测试依赖，完整安装使用 Node.js 22.22.2+ 或 24.15.0+（本轮验收为 24.22.1）。在此子项目内运行 <code>pnpm install --frozen-lockfile</code>、<code>pnpm build</code>、<code>pnpm start -p 3101</code>。仓库以 pnpm-lock.yaml 为唯一锁文件；npm 可运行 package.json 中的脚本，但请使用 pnpm 安装以保持版本一致。部署前将 <code>NEXT_PUBLIC_SITE_URL</code> 设为你的 HTTPS 域名，再重新构建，以生成正确 canonical 与 sitemap。无需 Supabase 或 AI 环境变量即可使用本地工作流。</p><p>旧版帐号、收费与图片生成入口转到创作台；遗留云端 API 已停用，不承担本地草稿持久化。生产环境请使用 HTTPS 以支持剪贴板 API。反向代理和主机的访问日志策略由部署者负责，本站应用不记录文章内容或模型密钥。</p></section>
+    <section><h2 className="mb-3 text-xl font-semibold">来源与许可证</h2><p>现有编辑器基于 <a className="underline" href="https://github.com/ueberdosis/tiptap">Tiptap（MIT）</a>。工作流参考 <a className="underline" href="https://github.com/doocs/md">doocs/md（WTFPL）</a>，未复制其产品实现。本轮使用 <a className="underline" href="https://github.com/markedjs/marked">Marked（MIT）</a> 解析 Markdown、<a className="underline" href="https://github.com/cure53/DOMPurify">DOMPurify（Apache-2.0 或 MPL-2.0）</a> 清理内容、<a className="underline" href="https://github.com/mixmark-io/turndown">Turndown（MIT）</a> 导出 Markdown。完整新增依赖许可随项目 licenses/ 目录提供，见 THIRD_PARTY_NOTICES.md。</p></section>
+    <Link className="tool-button primary inline-block" href="/editor">开始排版</Link>
+  </main><Footer /></>;
+}

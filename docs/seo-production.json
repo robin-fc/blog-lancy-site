@@ -1,0 +1,38 @@
+[
+  {
+    "name": "home",
+    "title": "墨刻 · 公众号文章排版与复制发布工具",
+    "canonical": "https://blog.lancy.site/",
+    "description": "面向公众号作者的本地文章排版工具：导入 Markdown、富文本编辑、手机预览、复制微信内联样式、导出 HTML 与恢复草稿。AI 辅助需自行配置。",
+    "robots": "index (default)",
+    "og": "https://blog.lancy.site/og.png",
+    "twitter": "summary_large_image"
+  },
+  {
+    "name": "editor",
+    "title": "文章创作台 | 墨刻",
+    "canonical": "https://blog.lancy.site/editor",
+    "description": "面向公众号作者的本地文章排版工具：导入 Markdown、富文本编辑、手机预览、复制微信内联样式、导出 HTML 与恢复草稿。AI 辅助需自行配置。",
+    "robots": "noindex, nofollow",
+    "og": "https://blog.lancy.site/og.png",
+    "twitter": "summary_large_image"
+  },
+  {
+    "name": "guide",
+    "title": "使用、隐私与自托管说明 | 墨刻",
+    "canonical": "https://blog.lancy.site/guide",
+    "description": "面向公众号作者的本地文章排版工具：导入 Markdown、富文本编辑、手机预览、复制微信内联样式、导出 HTML 与恢复草稿。AI 辅助需自行配置。",
+    "robots": "index (default)",
+    "og": "https://blog.lancy.site/og.png",
+    "twitter": "summary_large_image"
+  },
+  {
+    "name": "templates",
+    "title": "五套公众号基础版式 | 墨刻",
+    "canonical": "https://blog.lancy.site/templates",
+    "description": "面向公众号作者的本地文章排版工具：导入 Markdown、富文本编辑、手机预览、复制微信内联样式、导出 HTML 与恢复草稿。AI 辅助需自行配置。",
+    "robots": "index (default)",
+    "og": "https://blog.lancy.site/og.png",
+    "twitter": "summary_large_image"
+  }
+]

@@ -209,3 +209,18 @@ a {
     font-size: 15px;
   }
 }
+.workspace-grid { display: grid; gap: 24px; grid-template-columns: minmax(0, 1fr) 280px; align-items: start; }
+.tool-panel, .tool-details { border: 1px solid #d8d1c3; border-radius: 6px; padding: 16px; background: #fffdf8; }
+.tool-details { padding: 12px; background: #f7f5ef; }
+.tool-details summary { cursor: pointer; font-size: 13px; font-weight: 600; }
+.tool-button { border: 1px solid #c8c7bf; background: white; color: #33372f; padding: 9px 12px; border-radius: 5px; font-size: 13px; font-weight: 500; cursor: pointer; line-height: 1.5; }
+.tool-button:hover { background: #f0eee8; }
+.tool-button.primary { background: #345444; color: white; border-color: #345444; }
+.tool-button:disabled { opacity: .45; cursor: not-allowed; }
+.field { display: grid; gap: 7px; font-size: 13px; font-weight: 600; }
+.field input, .field select, .field textarea { width: 100%; min-width: 0; border: 1px solid #c8c7bf; border-radius: 5px; background: white; padding: 10px 12px; font-size: 14px; font-weight: 400; color: #30362f; }
+:where(button, a, input, textarea, select, summary, [contenteditable]):focus-visible { outline: 3px solid #345444; outline-offset: 3px; }
+.preview-column { min-width: 0; }
+body { background: #f3f2ee; }
+@media (min-width: 1280px) { .workspace-grid { grid-template-columns: minmax(0, 1fr) 270px 335px; } }
+@media (max-width: 767px) { .workspace-grid { grid-template-columns: minmax(0, 1fr); } .preview-column { grid-row: 1; } .tiptap { min-height: 400px; padding: 22px 18px 60px; } }

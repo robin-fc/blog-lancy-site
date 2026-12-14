@@ -1,3 +1,5 @@
+import type { Metadata } from "next";
+export const metadata: Metadata = { title: "五套公众号基础版式", alternates: { canonical: "/templates" } };
 import Link from "next/link";
 import { ArrowRight, Check, LayoutTemplate } from "lucide-react";
 import { Header } from "@/components/layout/header";
@@ -16,7 +18,7 @@ export default function TemplatesPage() {
   return (
     <div className="min-h-screen">
       <Header />
-      <main className="px-4 py-14 sm:px-6 sm:py-20">
+      <main id="main-content" className="px-4 py-14 sm:px-6 sm:py-20">
         <div className="mx-auto max-w-7xl">
           <div className="mb-14 grid gap-8 lg:grid-cols-[1fr_0.7fr] lg:items-end">
             <div>

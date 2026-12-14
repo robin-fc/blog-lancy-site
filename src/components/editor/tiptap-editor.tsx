@@ -1,6 +1,6 @@
 'use client'
 
-import { useEditor, EditorContent } from '@tiptap/react'
+import { useEditor, useEditorState, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Placeholder from '@tiptap/extension-placeholder'
 import Typography from '@tiptap/extension-typography'
@@ -9,8 +9,10 @@ import TextAlign from '@tiptap/extension-text-align'
 import Highlight from '@tiptap/extension-highlight'
 import LinkExtension from '@tiptap/extension-link'
 import ImageExtension from '@tiptap/extension-image'
-import { useRef, useEffect, useCallback } from 'react'
+import { useRef, useEffect, useCallback, useState } from 'react'
 import type { Editor } from '@tiptap/react'
+
+import { sanitizeContent } from '@/lib/content'
 
 interface TiptapEditorProps {
   content: string
@@ -20,12 +22,15 @@ interface TiptapEditorProps {
 
 export function TiptapEditor({ content, onChange, onEditorReady }: TiptapEditorProps) {
   const isExternalUpdate = useRef(false)
+  const [imageError, setImageError] = useState('')
 
   const editor = useEditor({
     immediatelyRender: false,
     extensions: [
       StarterKit.configure({
         heading: { levels: [1, 2, 3] },
+        link: false,
+        underline: false,
       }),
       Placeholder.configure({
         placeholder: '把文章粘贴到这里，或从这一行开始写...',
@@ -45,15 +50,20 @@ export function TiptapEditor({ content, onChange, onEditorReady }: TiptapEditorP
         },
       }),
       ImageExtension.configure({
+        allowBase64: true,
         HTMLAttributes: {
           class: 'max-w-full rounded',
         },
       }),
     ],
-    content: content,
+    content: sanitizeContent(content),
     editorProps: {
+      transformPastedHTML: (html) => sanitizeContent(html),
       attributes: {
         class: 'tiptap',
+        role: 'textbox',
+        'aria-label': '文章正文',
+        'aria-multiline': 'true',
       },
     },
     onUpdate: ({ editor }) => {
@@ -66,11 +76,13 @@ export function TiptapEditor({ content, onChange, onEditorReady }: TiptapEditorP
     },
   })
 
+  useEditorState({ editor, selector: ({ editor }) => editor?.state })
+
   // 监听外部内容变化
   useEffect(() => {
     if (editor && content !== editor.getHTML()) {
       isExternalUpdate.current = true
-      editor.commands.setContent(content, { emitUpdate: false })
+      editor.commands.setContent(sanitizeContent(content), { emitUpdate: false })
       isExternalUpdate.current = false
     }
   }, [content, editor])
@@ -85,14 +97,16 @@ export function TiptapEditor({ content, onChange, onEditorReady }: TiptapEditorP
   const handleImageUpload = useCallback(() => {
     const input = document.createElement('input')
     input.type = 'file'
-    input.accept = 'image/*'
+    input.accept = 'image/png,image/jpeg,image/gif,image/webp'
     input.onchange = async (e) => {
       const file = (e.target as HTMLInputElement).files?.[0]
       if (!file || !editor) return
 
-      // 先用本地 URL 预览，后续上传到 Supabase Storage
-      const url = URL.createObjectURL(file)
-      editor.chain().focus().setImage({ src: url }).run()
+      if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type) || file.size > 1024 * 1024) { setImageError('请选择不超过 1 MB 的 PNG、JPEG、GIF 或 WebP 图片'); return }
+      const reader = new FileReader()
+      reader.onload = () => { editor.chain().focus().setImage({ src: String(reader.result), alt: file.name }).run(); setImageError('图片已嵌入草稿，发布前请在微信后台核对') }
+      reader.onerror = () => setImageError('图片读取失败，请重新选择')
+      reader.readAsDataURL(file)
     }
     input.click()
   }, [editor])
@@ -100,9 +114,9 @@ export function TiptapEditor({ content, onChange, onEditorReady }: TiptapEditorP
   const addLink = useCallback(() => {
     if (!editor) return
     const url = window.prompt('输入链接地址：')
-    if (url) {
+    if (url && /^(https?:\/\/|mailto:)/i.test(url)) {
       editor.chain().focus().setLink({ href: url }).run()
-    }
+    } else if (url) setImageError('链接仅支持 http、https 或 mailto 地址')
   }, [editor])
 
   return (
@@ -143,7 +157,7 @@ export function TiptapEditor({ content, onChange, onEditorReady }: TiptapEditorP
           <u>U</u>
         </ToolBtn>
         <ToolBtn title="高亮" active={editor?.isActive('highlight')} onClick={() => editor?.chain().focus().toggleHighlight({ color: '#fef08a' }).run()}>
-          🖍
+          标记
         </ToolBtn>
 
         <Divider />
@@ -173,10 +187,10 @@ export function TiptapEditor({ content, onChange, onEditorReady }: TiptapEditorP
 
         {/* 插入 */}
         <ToolBtn title="插入链接" onClick={addLink}>
-          🔗
+          链接
         </ToolBtn>
         <ToolBtn title="插入图片" onClick={handleImageUpload}>
-          🖼
+          图片
         </ToolBtn>
         <ToolBtn title="分割线" onClick={() => editor?.chain().focus().setHorizontalRule().run()}>
           ―
@@ -185,6 +199,7 @@ export function TiptapEditor({ content, onChange, onEditorReady }: TiptapEditorP
 
       {/* 编辑器内容 */}
       <EditorContent editor={editor} />
+      {imageError && <p role="status" className="border-t px-4 py-3 text-xs leading-6">{imageError}</p>}
     </div>
   )
 }
@@ -206,10 +221,13 @@ function ToolBtn({
 }) {
   return (
     <button
+      type="button"
+      aria-label={title}
+      aria-pressed={active}
       onClick={onClick}
       disabled={disabled}
       title={shortcut ? `${title} (${shortcut})` : title}
-      className={`px-2 py-1 text-sm rounded transition-colors ${
+      className={`shrink-0 whitespace-nowrap px-2 py-1 text-sm rounded transition-colors ${
         active
           ? 'bg-[#d64b2a] text-white'
           : disabled

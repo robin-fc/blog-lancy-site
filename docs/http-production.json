@@ -1,0 +1,35 @@
+{
+  "routes": [
+    {
+      "route": "/",
+      "status": 200
+    },
+    {
+      "route": "/guide",
+      "status": 200
+    },
+    {
+      "route": "/templates",
+      "status": 200
+    },
+    {
+      "route": "/editor?style=academic",
+      "status": 200
+    },
+    {
+      "route": "/robots.txt",
+      "status": 200
+    },
+    {
+      "route": "/sitemap.xml",
+      "status": 200
+    },
+    {
+      "route": "/og.png",
+      "status": 200
+    }
+  ],
+  "retiredAi": 410,
+  "retiredCloud": 410,
+  "pricingRedirect": 307
+}

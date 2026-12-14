@@ -1,117 +1,36 @@
-export type AIProviderId =
-  | "agnes"
-  | "openai"
-  | "deepseek"
-  | "anthropic"
-  | "gemini"
-  | "custom";
-
-export type AIProtocol = "openai" | "openai-responses" | "anthropic" | "gemini";
-
-export interface AIProviderDefinition {
-  id: AIProviderId;
-  name: string;
-  shortName: string;
-  description: string;
-  protocol: AIProtocol;
-  baseUrl: string;
-  defaultModel: string;
-  models: Array<{ id: string; label: string }>;
-}
-
+export type AIProviderId = "openai" | "deepseek" | "custom";
+export type AIProtocol = "openai";
 export interface AIProviderConfig {
   providerId: AIProviderId;
   protocol: AIProtocol;
   baseUrl: string;
   model: string;
   apiKey?: string;
+  localDirect?: boolean;
 }
-
-export const AI_PROVIDERS: AIProviderDefinition[] = [
-  {
-    id: "agnes",
-    name: "Agnes AI",
-    shortName: "Agnes",
-    description: "默认服务，OpenAI Chat Completions 兼容",
-    protocol: "openai",
-    baseUrl: "https://api.agnes.ai/v1",
-    defaultModel: "agnes-2.0-flash",
-    models: [
-      { id: "agnes-2.0-flash", label: "Agnes 2.0 Flash" },
-      { id: "agnes-2.0", label: "Agnes 2.0" },
-    ],
-  },
-  {
-    id: "openai",
-    name: "OpenAI",
-    shortName: "OpenAI",
-    description: "OpenAI 官方 Chat Completions 接口",
-    protocol: "openai",
-    baseUrl: "https://api.openai.com/v1",
-    defaultModel: "gpt-4o-mini",
-    models: [
-      { id: "gpt-4o-mini", label: "GPT-4o mini" },
-      { id: "gpt-4o", label: "GPT-4o" },
-    ],
-  },
-  {
-    id: "deepseek",
-    name: "DeepSeek",
-    shortName: "DeepSeek",
-    description: "DeepSeek 官方 OpenAI 兼容接口",
-    protocol: "openai",
-    baseUrl: "https://api.deepseek.com",
-    defaultModel: "deepseek-chat",
-    models: [
-      { id: "deepseek-chat", label: "DeepSeek Chat" },
-      { id: "deepseek-reasoner", label: "DeepSeek Reasoner" },
-    ],
-  },
-  {
-    id: "anthropic",
-    name: "Anthropic",
-    shortName: "Claude",
-    description: "Anthropic Messages 原生格式",
-    protocol: "anthropic",
-    baseUrl: "https://api.anthropic.com/v1",
-    defaultModel: "claude-3-5-haiku-latest",
-    models: [
-      { id: "claude-3-5-haiku-latest", label: "Claude 3.5 Haiku" },
-      { id: "claude-3-5-sonnet-latest", label: "Claude 3.5 Sonnet" },
-    ],
-  },
-  {
-    id: "gemini",
-    name: "Google Gemini",
-    shortName: "Gemini",
-    description: "Gemini generateContent 原生格式",
-    protocol: "gemini",
-    baseUrl: "https://generativelanguage.googleapis.com/v1beta",
-    defaultModel: "gemini-2.0-flash",
-    models: [
-      { id: "gemini-2.0-flash", label: "Gemini 2.0 Flash" },
-      { id: "gemini-1.5-pro", label: "Gemini 1.5 Pro" },
-    ],
-  },
-  {
-    id: "custom",
-    name: "自定义兼容服务",
-    shortName: "自定义",
-    description: "支持自定义 Base URL、模型和协议",
-    protocol: "openai",
-    baseUrl: "",
-    defaultModel: "",
-    models: [],
-  },
+export const AI_PROVIDERS = [
+  { id: "openai" as const, shortName: "OpenAI", baseUrl: "https://api.openai.com/v1" },
+  { id: "deepseek" as const, shortName: "DeepSeek", baseUrl: "https://api.deepseek.com" },
+  { id: "custom" as const, shortName: "自定义兼容服务", baseUrl: "" },
 ];
+export const DEFAULT_AI_PROVIDER_CONFIG: AIProviderConfig = { providerId: "custom", protocol: "openai", baseUrl: "", model: "" };
+export function getAIProvider(id: AIProviderId) { return AI_PROVIDERS.find((item) => item.id === id); }
 
-export const DEFAULT_AI_PROVIDER_CONFIG: AIProviderConfig = {
-  providerId: "agnes",
-  protocol: "openai",
-  baseUrl: "https://api.agnes.ai/v1",
-  model: "agnes-2.0-flash",
-};
-
-export function getAIProvider(providerId: AIProviderId) {
-  return AI_PROVIDERS.find((provider) => provider.id === providerId);
+export function validateAIConfig(config: AIProviderConfig): string {
+  if (!getAIProvider(config.providerId) || config.protocol !== "openai") return "仅支持 OpenAI Chat Completions 兼容协议";
+  if (!config.model.trim()) return "请填写模型名称";
+  let url: URL;
+  try { url = new URL(config.baseUrl); } catch { return "请填写有效的 Base URL"; }
+  if (url.username || url.password || url.search || url.hash) return "Base URL 不得包含凭据、查询参数或片段";
+  const host = url.hostname.toLowerCase();
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(host);
+  if (config.localDirect) {
+    if (!loopback || !["http:", "https:"].includes(url.protocol)) return "本地直连仅支持 localhost、127.0.0.1 或 [::1]";
+  } else {
+    if (url.protocol !== "https:") return "公开接口必须使用 HTTPS";
+    if (loopback || !host.includes(".") || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".localhost") || host.includes(":") || /^(0|10|127|169\.254|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\./.test(host)) return "公开接口不允许私有或本机地址；本地模型请选择本地直连";
+    if (!config.apiKey?.trim()) return "请填写 API Key（仅保留在页面内存中）";
+  }
+  if (/[\r\n]/.test(config.apiKey || "")) return "API Key 格式无效";
+  return "";
 }

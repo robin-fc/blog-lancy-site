@@ -1,608 +1,171 @@
 "use client";
 
-import { Suspense, useEffect, useRef, useState } from "react";
-import { useSearchParams } from "next/navigation";
-import {
-  Bot,
-  Check,
-  ChevronDown,
-  Clipboard,
-  Download,
-  Eye,
-  FileDown,
-  FileText,
-  LayoutTemplate,
-  Loader2,
-  LockKeyhole,
-  RotateCcw,
-  Sparkles,
-  Undo2,
-  WandSparkles,
-} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { Header } from "@/components/layout/header";
-import { Button } from "@/components/ui/button";
 import { TiptapEditor } from "@/components/editor/tiptap-editor";
 import { PhonePreview } from "@/components/editor/phone-preview";
 import { AIProviderDialog } from "@/components/editor/ai-provider-dialog";
-import { useEditorStore } from "@/store/editor";
 import { builtInStylePacks } from "@/lib/styles";
-import { cn } from "@/lib/utils";
-import {
-  copyToClipboard,
-  downloadFile,
-  exportToWechatHTML,
-} from "@/lib/export";
-import {
-  DEFAULT_AI_PROVIDER_CONFIG,
-  getAIProvider,
-  type AIProviderConfig,
-} from "@/lib/ai-providers";
+import { escapeHtml, htmlToMarkdown, markdownToHtml, plainText, sanitizeContent } from "@/lib/content";
+import { copyToClipboard, downloadFile, exportToWechatHTML } from "@/lib/export";
+import { DEFAULT_AI_PROVIDER_CONFIG, validateAIConfig } from "@/lib/ai-providers";
+import { requestLayout } from "@/lib/ai-client";
 
-type ToolAction = "polish" | "expand" | "simplify" | "format";
-type SaveState = "saving" | "saved";
-
-interface AILayoutResult {
-  title: string;
-  html: string;
-  summary: string;
-  changes: string[];
-  provider: string;
-  model: string;
-  durationMs: number;
+type Draft = { title: string; content: string; stylePackId: string; updatedAt: string };
+const emptyDraft: Draft = { title: "", content: "", stylePackId: "minimal-bw", updatedAt: "" };
+const sample: Draft = { ...emptyDraft, title: "示例：让文字更容易读下去", content: "<p>这是可编辑的示例稿。你可以用自己的文章替换它。</p><h2>先整理结构，再选择版式</h2><p>每个段落只讲一件事。用<strong>少量加粗</strong>标出重点，让读者在手机上也能轻松浏览。</p><blockquote><p>预览与微信导出使用同一份内联样式。</p></blockquote><h2>发布前检查</h2><ul><li><p>核对事实、链接与图片版权</p></li><li><p>复制到公众号后台后再检查一次图片和格式</p></li></ul>" };
+const storageKey = "moko-workspace-v1";
+function readDraft(value: unknown): Draft {
+  if (!value || typeof value !== "object") throw new Error("草稿文件格式无效");
+  const d = value as Partial<Draft>;
+  if (typeof d.title !== "string" || typeof d.content !== "string" || d.content.length > 6000000) throw new Error("草稿缺少标题或正文，或内容过大");
+  return { title: d.title.slice(0, 200), content: sanitizeContent(d.content), stylePackId: builtInStylePacks.some((s) => s.id === d.stylePackId) ? d.stylePackId! : "minimal-bw", updatedAt: typeof d.updatedAt === "string" ? d.updatedAt : "" };
 }
 
-const starterTitle = "好的排版，是让文字被看见";
-const starterContent =
-  "<p>我们常常把排版理解成装饰：换一种字体，加一条分隔线，再放几张好看的图片。</p>" +
-  "<p>但真正有效的排版，做的恰恰是相反的事——<strong>它让形式退后，让内容走到前面。</strong></p>" +
-  "<h2>先给文字留一点呼吸</h2>" +
-  "<p>手机屏幕很窄。过长的段落、连续的强调色和拥挤的标题，都会让读者更快离开。把段落拆短，把层级理清，阅读自然会顺下来。</p>" +
-  "<blockquote>好的排版不是让读者注意到设计，而是让读者愿意继续读下去。</blockquote>" +
-  "<h2>一致，比花哨更重要</h2>" +
-  "<p>一篇文章只需要一套标题、一种强调色和稳定的留白。克制不是单调，而是帮读者建立清晰的阅读预期。</p>";
-
-const toolOptions: Array<{
-  action: ToolAction;
-  title: string;
-  description: string;
-}> = [
-  { action: "format", title: "整理结构", description: "拆分长段落，统一标题与列表" },
-  { action: "polish", title: "校正文字", description: "清理空格、标点和重复表达" },
-  { action: "simplify", title: "精简段落", description: "去掉冗余词，合并碎片内容" },
-  { action: "expand", title: "补充短段", description: "为过短段落添加衔接说明" },
-];
-
-function escapeHtml(value: string) {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
-
-function EditorFallback() {
-  return (
-    <div className="min-h-screen bg-[#f3efe5]">
-      <Header />
-      <div className="flex min-h-[70vh] items-center justify-center">
-        <div className="text-center text-sm text-[#74776e]">
-          <Loader2 className="mx-auto mb-3 h-6 w-6 animate-spin text-[#d64b2a]" />
-          正在铺开稿纸...
-        </div>
-      </div>
-    </div>
-  );
-}
-
-export default function EditorPage() {
-  return (
-    <Suspense fallback={<EditorFallback />}>
-      <EditorWorkspace />
-    </Suspense>
-  );
-}
-
-function EditorWorkspace() {
-  const searchParams = useSearchParams();
-  const { content, title, stylePackId, setContent, setTitle, setStylePack, reset } =
-    useEditorStore();
-  const initialized = useRef(false);
-  const exportMenuRef = useRef<HTMLDivElement>(null);
-  const [mobileView, setMobileView] = useState<"edit" | "preview">("edit");
-  const [activePanel, setActivePanel] = useState<"ai" | "styles">("ai");
-  const [saveState, setSaveState] = useState<SaveState>("saved");
-  const [toolLoading, setToolLoading] = useState<ToolAction | null>(null);
-  const [aiLoading, setAILoading] = useState(false);
-  const [aiResult, setAIResult] = useState<AILayoutResult | null>(null);
-  const [aiBackup, setAIBackup] = useState<{ title: string; content: string } | null>(null);
-  const [providerConfig, setProviderConfig] = useState<AIProviderConfig>(
-    DEFAULT_AI_PROVIDER_CONFIG,
-  );
-  const [showExportMenu, setShowExportMenu] = useState(false);
-  const [toast, setToast] = useState("");
+export default function EditorWorkspace() {
+  const [draft, setDraft] = useState<Draft>(emptyDraft);
+  const [backups, setBackups] = useState<Draft[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [saveState, setSaveState] = useState("正在读取草稿…");
+  const [message, setMessage] = useState("");
+  const [markdown, setMarkdown] = useState("");
+  const [importOpen, setImportOpen] = useState(false);
+  const [mobilePreview, setMobilePreview] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const [config, setConfig] = useState(DEFAULT_AI_PROVIDER_CONFIG);
+  const [busy, setBusy] = useState(false);
+  const [candidate, setCandidate] = useState<{ html: string; source: string } | null>(null);
+  const requestRef = useRef<AbortController | null>(null);
+  const savedRef = useRef(false);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (initialized.current) return;
-    initialized.current = true;
-
-    const requestedTitle = searchParams.get("title");
-    const requestedStyle = searchParams.get("style");
-    if (requestedTitle) setTitle(requestedTitle);
-    if (requestedStyle && builtInStylePacks.some((item) => item.id === requestedStyle)) {
-      setStylePack(requestedStyle);
-    }
-    if (!content && !title) {
-      setTitle(requestedTitle || starterTitle);
-      setContent(starterContent);
-    }
-  }, [content, searchParams, setContent, setStylePack, setTitle, title]);
-
-  useEffect(() => {
-    if (!initialized.current) return;
-    setSaveState("saving");
-    const timer = window.setTimeout(() => setSaveState("saved"), 500);
-    return () => window.clearTimeout(timer);
-  }, [content, stylePackId, title]);
-
-  useEffect(() => {
-    const closeMenu = (event: MouseEvent) => {
-      if (exportMenuRef.current && !exportMenuRef.current.contains(event.target as Node)) {
-        setShowExportMenu(false);
-      }
-    };
-    document.addEventListener("mousedown", closeMenu);
-    return () => document.removeEventListener("mousedown", closeMenu);
+    const timer = window.setTimeout(() => {
+      try {
+        const raw = localStorage.getItem(storageKey);
+        if (raw) {
+          const data = JSON.parse(raw);
+          setDraft(readDraft(data.draft));
+          setBackups(Array.isArray(data.backups) ? data.backups.slice(0, 5).map(readDraft) : []);
+          setMessage("已恢复本机草稿。共享设备请在使用后清除本机数据。");
+        } else {
+          const old = localStorage.getItem("blog-editor-storage");
+          if (old) { setDraft(readDraft(JSON.parse(old).state)); setMessage("已读取旧版本机草稿"); }
+          const style = new URLSearchParams(window.location.search).get("style");
+          if (style && builtInStylePacks.some((s) => s.id === style)) setDraft((d) => ({ ...d, stylePackId: style }));
+        }
+      } catch { setMessage("本机草稿无法读取。请先导入备份或开始编辑；原存储不会在本次页面中被覆盖。"); setSaveState("恢复失败，请下载备份"); return; }
+      setLoaded(true);
+    }, 0);
+    return () => { window.clearTimeout(timer); requestRef.current?.abort(); };
   }, []);
 
   useEffect(() => {
-    let nextConfig: AIProviderConfig | null = null;
-    try {
-      const saved = window.localStorage.getItem("moko-ai-provider");
-      if (!saved) return;
-      const parsed = JSON.parse(saved) as AIProviderConfig;
-      if (!getAIProvider(parsed.providerId)) return;
-      nextConfig = { ...parsed, apiKey: undefined };
-    } catch {
-      window.localStorage.removeItem("moko-ai-provider");
-    }
-    if (!nextConfig) return;
-    const loadedConfig = nextConfig;
-    const timer = window.setTimeout(() => setProviderConfig(loadedConfig), 0);
+    if (!loaded) return;
+    savedRef.current = false;
+    const timer = window.setTimeout(() => {
+      try {
+        const updatedAt = new Date().toISOString();
+        localStorage.setItem(storageKey, JSON.stringify({ draft: { ...draft, updatedAt }, backups }));
+        savedRef.current = true;
+        setSaveState("已保存到本机 · " + new Date(updatedAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }));
+      } catch { setSaveState("保存失败：存储空间不足或被禁用，请下载备份"); }
+    }, 350);
     return () => window.clearTimeout(timer);
+  }, [draft, backups, loaded]);
+
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => { if (!savedRef.current) { event.preventDefault(); event.returnValue = ""; } };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
   }, []);
 
-  const showToast = (message: string) => {
-    setToast(message);
-    window.setTimeout(() => setToast(""), 2600);
+  const update = (patch: Partial<Draft>) => { savedRef.current = false; setSaveState("保存中…"); setDraft((d) => ({ ...d, ...patch })); };
+  const replace = (next: Draft) => {
+    if (draft.content || draft.title) setBackups((items) => [{ ...draft, updatedAt: new Date().toISOString() }, ...items].slice(0, 5));
+    update({ ...next, content: sanitizeContent(next.content) });
+    setCandidate(null);
+    setMessage("已替换当前稿；可从「恢复备份」找回替换前版本。");
   };
-
-  const fullContent = "<h1>" + escapeHtml(title || "未命名文章") + "</h1>" + content;
-  const wordCount = content.replace(/<[^>]+>/g, "").replace(/\s/g, "").length;
-  const readingMinutes = Math.max(1, Math.ceil(wordCount / 400));
-
-  const handleTool = async (action: ToolAction) => {
-    if (!content.trim()) {
-      showToast("先粘贴或输入正文，再使用文字工具");
-      return;
-    }
-
-    setToolLoading(action);
+  const fullContent = "<h1>" + escapeHtml(draft.title || "未命名文章") + "</h1>" + draft.content;
+  const wordCount = loaded ? plainText(draft.content).replace(/\s/g, "").length : 0;
+  const filename = (draft.title || "未命名文章").replace(/[\\/:*?"<>|]/g, "-").slice(0, 100);
+  const download = (format: "html" | "md" | "json") => {
+    const text = format === "html" ? exportToWechatHTML(fullContent, draft.stylePackId) : format === "md" ? htmlToMarkdown(fullContent) : JSON.stringify({ version: 1, draft, backups }, null, 2);
+    downloadFile(text, filename + "." + format, format === "html" ? "text/html" : format === "md" ? "text/markdown" : "application/json");
+    setMessage("已发起文件下载，请在浏览器下载列表中确认。");
+  };
+  const copy = async () => {
+    try { await copyToClipboard(exportToWechatHTML(fullContent, draft.stylePackId)); setCopyFailed(false); setMessage("已复制富文本。请粘贴到公众号后台，发布前再次核对图片与格式。"); }
+    catch { setCopyFailed(true); setMessage("复制未成功：浏览器未允许剪贴板操作。请下载 HTML，打开后选中正文并复制。"); }
+  };
+  const importMarkdown = () => {
+    if (!markdown.trim()) { setMessage("请先粘贴 Markdown 内容"); return; }
+    if (markdown.length > 300000) { setMessage("Markdown 最多支持 30 万字符，请拆分后导入"); return; }
+    const doc = new DOMParser().parseFromString(markdownToHtml(markdown), "text/html");
+    const first = doc.body.firstElementChild;
+    const title = first?.tagName === "H1" ? first.textContent || "" : draft.title;
+    if (first?.tagName === "H1") first.remove();
+    replace({ ...draft, title, content: doc.body.innerHTML });
+    setImportOpen(false);
+    setMarkdown("");
+  };
+  const importFile = async (file: File | undefined) => {
+    if (!file) return;
     try {
-      const { polishText, expandText, simplifyText, formatArticle } = await import(
-        "@/lib/ai-service"
-      );
-      const result =
-        action === "polish"
-          ? await polishText(content)
-          : action === "expand"
-            ? await expandText(content)
-            : action === "simplify"
-              ? await simplifyText(content)
-              : await formatArticle(content, stylePackId);
-
-      if (result.text) setContent(result.text);
-      showToast(result.changes[0] || "处理完成");
-    } catch {
-      showToast("处理失败，请稍后再试");
-    } finally {
-      setToolLoading(null);
-    }
+      if (file.size > 6000000) throw new Error("文件不能超过 6 MB");
+      const text = await file.text();
+      if (file.name.toLowerCase().endsWith(".json")) {
+        const data = JSON.parse(text);
+        replace(readDraft(data.draft || data));
+      } else { setMarkdown(text); setImportOpen(true); }
+    } catch { setMessage("导入失败：请选择有效的 Markdown 或墨刻 JSON 草稿备份（不超过 6 MB）"); }
   };
-
-  const handleProviderSave = (nextConfig: AIProviderConfig) => {
-    setProviderConfig(nextConfig);
-    const persisted = { ...nextConfig };
-    delete persisted.apiKey;
-    window.localStorage.setItem("moko-ai-provider", JSON.stringify(persisted));
-    showToast("AI 服务商已切换为 " + (getAIProvider(nextConfig.providerId)?.shortName || "自定义"));
-  };
-
-  const handleAILayout = async () => {
-    if (content.replace(/<[^>]+>/g, "").trim().length < 10) {
-      showToast("请至少输入 10 个字的正文");
-      return;
-    }
-
-    setAILoading(true);
-    setAIResult(null);
-    setAIBackup({ title, content });
+  const generate = async () => {
+    const invalid = validateAIConfig(config);
+    if (invalid) { setMessage(invalid + "，请展开「配置可选 AI 辅助」"); return; }
+    if (wordCount < 10) { setMessage("请先输入至少 10 个字的正文"); return; }
+    const controller = new AbortController();
+    requestRef.current = controller;
+    setBusy(true); setCandidate(null);
+    const timer = window.setTimeout(() => controller.abort(), 60000);
     try {
-      const response = await fetch("/api/ai/layout", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title,
-          content,
-          templateId: stylePackId,
-          provider: providerConfig,
-        }),
-      });
-      const data = (await response.json()) as AILayoutResult & { error?: string };
-      if (!response.ok) throw new Error(data.error || "AI 排版失败");
-
-      setTitle(data.title || title);
-      setContent(data.html);
-      setAIResult(data);
-      showToast("AI 排版完成，可继续编辑或撤销");
-    } catch (error) {
-      setAIBackup(null);
-      showToast(error instanceof Error ? error.message : "AI 排版失败");
-    } finally {
-      setAILoading(false);
-    }
+      const html = await requestLayout(config, draft.content, controller.signal);
+      if (!controller.signal.aborted) { setCandidate({ html, source: draft.content }); setMessage("结果已生成预览，原稿保持不变。请核对后应用。"); }
+    } catch (error) { setMessage(controller.signal.aborted ? "请求已取消或超时，原稿保持不变；可重试" : error instanceof Error ? error.message : "请求失败，请重试"); }
+    finally { window.clearTimeout(timer); requestRef.current = null; setBusy(false); }
   };
 
-  const handleUndoAI = () => {
-    if (!aiBackup) return;
-    setTitle(aiBackup.title);
-    setContent(aiBackup.content);
-    setAIBackup(null);
-    setAIResult(null);
-    showToast("已恢复 AI 排版前的原稿");
-  };
-
-  const handleCopy = async () => {
-    try {
-      await copyToClipboard(exportToWechatHTML(fullContent, stylePackId));
-      showToast("已复制富文本，可直接粘贴到公众号后台");
-    } catch {
-      showToast("复制失败，请检查浏览器剪贴板权限");
-    }
-  };
-
-  const handleDownload = (format: "html" | "markdown") => {
-    const safeTitle = (title || "未命名文章").replace(/[\\/:*?"<>|]/g, "-");
-    if (format === "html") {
-      downloadFile(
-        exportToWechatHTML(fullContent, stylePackId),
-        safeTitle + ".html",
-        "text/html",
-      );
-      showToast("HTML 文件已下载");
-    } else {
-      const markdown = content
-        .replace(/<h1[^>]*>(.*?)<\/h1>/gi, "# $1\n\n")
-        .replace(/<h2[^>]*>(.*?)<\/h2>/gi, "## $1\n\n")
-        .replace(/<h3[^>]*>(.*?)<\/h3>/gi, "### $1\n\n")
-        .replace(/<strong[^>]*>(.*?)<\/strong>/gi, "**$1**")
-        .replace(/<blockquote[^>]*>(.*?)<\/blockquote>/gi, "> $1\n\n")
-        .replace(/<p[^>]*>(.*?)<\/p>/gi, "$1\n\n")
-        .replace(/<[^>]+>/g, "");
-      downloadFile("# " + title + "\n\n" + markdown, safeTitle + ".md", "text/markdown");
-      showToast("Markdown 文件已下载");
-    }
-    setShowExportMenu(false);
-  };
-
-  const handleClear = () => {
-    if (!window.confirm("清空当前草稿并新建一篇？此操作无法撤销。")) return;
-    reset();
-    setTitle("");
-    setContent("");
-    setStylePack("minimal-bw");
-    showToast("已新建空白稿");
-  };
-
-  return (
-    <div className="min-h-screen bg-[#ebe5d9]">
-      <Header />
-
-      <div className="border-b border-[#d2cabb] bg-[#fffdf8]">
-        <div className="mx-auto flex min-h-16 max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div>
-            <div className="mb-1 flex items-center gap-2 text-[11px] font-semibold tracking-[0.16em] text-[#8a8c84]">
-              <span>创作台</span>
-              <span className="h-px w-5 bg-[#c9c2b5]" />
-              <span className="text-[#b33c23]">本地草稿</span>
-            </div>
-            <div className="flex items-center gap-3 text-xs text-[#777a71]">
-              <span className="flex items-center gap-1">
-                {saveState === "saved" ? (
-                  <Check className="h-3.5 w-3.5 text-[#526653]" />
-                ) : (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                )}
-                {saveState === "saved" ? "已保存到本机" : "保存中"}
-              </span>
-              <span>{wordCount} 字</span>
-              <span>约 {readingMinutes} 分钟</span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Button variant="ghost" size="sm" onClick={handleClear} className="hidden sm:inline-flex">
-              <RotateCcw className="h-4 w-4" />
-              新建
-            </Button>
-            <Button size="sm" onClick={handleAILayout} disabled={aiLoading}>
-              {aiLoading ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <WandSparkles className="h-4 w-4" />
-              )}
-              <span className="hidden sm:inline">{aiLoading ? "AI 排版中" : "AI 一键排版"}</span>
-              <span className="sm:hidden">AI 排版</span>
-            </Button>
-            <div className="relative" ref={exportMenuRef}>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setShowExportMenu((value) => !value)}
-              >
-                <Download className="h-4 w-4" />
-                <span className="hidden sm:inline">下载</span>
-                <ChevronDown className="h-3 w-3" />
-              </Button>
-              {showExportMenu && (
-                <div className="absolute right-0 top-full z-40 mt-2 w-52 rounded-md border border-[#cfc7b9] bg-[#fffdf8] p-1.5 shadow-xl">
-                  <button
-                    onClick={() => handleDownload("html")}
-                    className="flex w-full items-center gap-2 rounded px-3 py-2.5 text-left text-sm hover:bg-[#eee8dc]"
-                  >
-                    <FileDown className="h-4 w-4 text-[#b13b22]" />
-                    公众号 HTML
-                  </button>
-                  <button
-                    onClick={() => handleDownload("markdown")}
-                    className="flex w-full items-center gap-2 rounded px-3 py-2.5 text-left text-sm hover:bg-[#eee8dc]"
-                  >
-                    <FileText className="h-4 w-4 text-[#526653]" />
-                    Markdown
-                  </button>
-                </div>
-              )}
-            </div>
-            <Button variant="secondary" size="sm" onClick={handleCopy}>
-              <Clipboard className="h-4 w-4" />
-              <span className="hidden sm:inline">复制到公众号</span>
-              <span className="sm:hidden">复制</span>
-            </Button>
-          </div>
-        </div>
+  return <div className="min-h-screen"><Header /><main id="main-content" className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6">
+    <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
+      <div><h1 className="text-2xl font-semibold">文章创作台</h1><p className="mt-2 text-xs text-[#62655d]" role="status">{saveState} · {wordCount} 字 · 无需登录</p></div>
+      <div className="flex flex-wrap gap-2">
+        <button className="tool-button" disabled={!loaded} onClick={() => replace(emptyDraft)}>新建空白稿</button>
+        <button className="tool-button" disabled={!loaded} onClick={() => setImportOpen((v) => !v)}>导入 Markdown</button>
+        <button className="tool-button" disabled={!loaded} onClick={() => fileRef.current?.click()}>打开文件</button>
+        <button className="tool-button primary" disabled={!wordCount} onClick={copy}>复制到公众号</button>
       </div>
-
-      <div className="border-b border-[#d2cabb] bg-[#f4efe5] px-4 py-2 xl:hidden">
-        <div className="mx-auto flex max-w-3xl rounded-md border border-[#cbc3b5] bg-[#fffdf8] p-1">
-          <button
-            onClick={() => setMobileView("edit")}
-            className={cn(
-              "flex flex-1 items-center justify-center gap-2 rounded px-3 py-2 text-sm font-semibold",
-              mobileView === "edit" ? "bg-[#1f211d] text-white" : "text-[#6a6d64]",
-            )}
-          >
-            <FileText className="h-4 w-4" />
-            编辑
-          </button>
-          <button
-            onClick={() => setMobileView("preview")}
-            className={cn(
-              "flex flex-1 items-center justify-center gap-2 rounded px-3 py-2 text-sm font-semibold",
-              mobileView === "preview" ? "bg-[#1f211d] text-white" : "text-[#6a6d64]",
-            )}
-          >
-            <Eye className="h-4 w-4" />
-            手机预览
-          </button>
-        </div>
-      </div>
-
-      <div className="mx-auto grid max-w-[1600px] lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[260px_minmax(0,1fr)_380px]">
-        <aside className={cn(
-          "border-r border-[#d2cabb] bg-[#f4efe5] lg:block",
-          mobileView === "preview" ? "hidden" : "block",
-        )}>
-          <div className="flex border-b border-[#d2cabb]">
-            <button
-              onClick={() => setActivePanel("ai")}
-              className={cn(
-                "flex flex-1 items-center justify-center gap-1.5 py-3 text-xs font-bold",
-                activePanel === "ai"
-                  ? "border-b-2 border-[#d64b2a] bg-[#fffdf8] text-[#b33c23]"
-                  : "text-[#73766d]",
-              )}
-            >
-              <WandSparkles className="h-4 w-4" />
-              AI 排版
-            </button>
-            <button
-              onClick={() => setActivePanel("styles")}
-              className={cn(
-                "flex flex-1 items-center justify-center gap-1.5 py-3 text-xs font-bold",
-                activePanel === "styles"
-                  ? "border-b-2 border-[#d64b2a] bg-[#fffdf8] text-[#b33c23]"
-                  : "text-[#73766d]",
-              )}
-            >
-              <LayoutTemplate className="h-4 w-4" />
-              版式
-            </button>
-          </div>
-
-          <div className="p-4 lg:sticky lg:top-16 lg:max-h-[calc(100vh-64px)] lg:overflow-auto">
-            {activePanel === "styles" ? (
-              <div>
-                <p className="mb-4 text-xs leading-5 text-[#777a71]">
-                  版式只改变预览和导出效果，不会改动原文。
-                </p>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-1">
-                  {builtInStylePacks.map((style) => {
-                    const selected = stylePackId === style.id;
-                    return (
-                      <button
-                        key={style.id}
-                        onClick={() => setStylePack(style.id)}
-                        className={cn(
-                          "rounded-md border bg-[#fffdf8] p-3 text-left transition-all",
-                          selected
-                            ? "border-[#b33c23] shadow-[3px_3px_0_rgba(179,60,35,0.16)]"
-                            : "border-[#d4cdbf] hover:border-[#777a71]",
-                        )}
-                      >
-                        <div className="mb-2.5 flex gap-1">
-                          <span className="h-4 w-4 rounded-full" style={{ background: style.colors.primary }} />
-                          <span className="h-4 w-4 rounded-full" style={{ background: style.colors.secondary }} />
-                          <span className="h-4 w-4 rounded-full border border-black/5" style={{ background: style.colors.background }} />
-                        </div>
-                        <span className="block font-display text-base font-bold">{style.name}</span>
-                        <span className="mt-1 block text-[10px] leading-4 text-[#85877f]">{style.description}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ) : (
-              <div>
-                <div className="rounded-md border border-[#d8c0b5] bg-[#fff7f2] p-4">
-                  <p className="mb-1 flex items-center gap-2 font-display text-lg font-bold text-[#8f321f]">
-                    <Bot className="h-5 w-5" />
-                    一键智能排版
-                  </p>
-                  <p className="text-[11px] leading-5 text-[#7a625b]">
-                    AI 会读取原稿，按当前「
-                    {builtInStylePacks.find((style) => style.id === stylePackId)?.name || "默认"}
-                    」版式重组标题、段落、重点和引用。
-                  </p>
-                  <div className="mt-3">
-                    <AIProviderDialog config={providerConfig} onSave={handleProviderSave} />
-                  </div>
-                  <Button
-                    className="mt-3 w-full"
-                    onClick={handleAILayout}
-                    disabled={aiLoading}
-                  >
-                    {aiLoading ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <WandSparkles className="h-4 w-4" />
-                    )}
-                    {aiLoading ? "正在理解并排版..." : "按当前版式一键排版"}
-                  </Button>
-                  {aiBackup && (
-                    <Button variant="ghost" size="sm" className="mt-2 w-full" onClick={handleUndoAI}>
-                      <Undo2 className="h-4 w-4" />
-                      撤销本次 AI 排版
-                    </Button>
-                  )}
-                </div>
-
-                {aiResult && (
-                  <div className="mt-3 rounded-md border border-[#ccd6c9] bg-[#f0f4ed] p-3 text-[11px] leading-5 text-[#536154]">
-                    <p className="font-bold">{aiResult.summary}</p>
-                    <p className="mt-1 text-[10px] text-[#778078]">
-                      {getAIProvider(providerConfig.providerId)?.shortName || providerConfig.providerId}
-                      {" · "}
-                      {aiResult.model}
-                      {" · "}
-                      {(aiResult.durationMs / 1000).toFixed(1)} 秒
-                    </p>
-                    {aiResult.changes.length > 0 && (
-                      <ul className="mt-2 list-inside list-disc">
-                        {aiResult.changes.slice(0, 4).map((change) => (
-                          <li key={change}>{change}</li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                )}
-
-                <div className="my-4 flex items-center gap-2 text-[10px] font-bold tracking-[0.15em] text-[#92948c]">
-                  <span className="h-px flex-1 bg-[#d7d0c3]" />
-                  本地小工具
-                  <span className="h-px flex-1 bg-[#d7d0c3]" />
-                </div>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-1">
-                  {toolOptions.map((tool) => (
-                    <button
-                      key={tool.action}
-                      onClick={() => handleTool(tool.action)}
-                      disabled={toolLoading !== null || aiLoading}
-                      className="rounded-md border border-[#d4cdbf] bg-[#fffdf8] p-3 text-left transition-colors hover:border-[#b33c23] hover:bg-white disabled:opacity-50"
-                    >
-                      <span className="mb-1 flex items-center gap-2 font-display text-base font-bold">
-                        {toolLoading === tool.action ? (
-                          <Loader2 className="h-4 w-4 animate-spin text-[#d64b2a]" />
-                        ) : (
-                          <Sparkles className="h-4 w-4 text-[#d64b2a]" />
-                        )}
-                        {tool.title}
-                      </span>
-                      <span className="block text-[10px] leading-4 text-[#85877f]">{tool.description}</span>
-                    </button>
-                  ))}
-                </div>
-                <p className="mt-3 flex items-start gap-1.5 text-[10px] leading-4 text-[#85877f]">
-                  <LockKeyhole className="mt-0.5 h-3 w-3 shrink-0" />
-                  AI 排版会把原稿和当次 Key 即时转发给所选服务商；Key 不会被本站保存。本地小工具不会上传正文。
-                </p>
-              </div>
-            )}
-          </div>
-        </aside>
-
-        <main className={cn(
-          "min-w-0 bg-[#ebe5d9] p-3 sm:p-6",
-          mobileView === "preview" ? "hidden xl:block" : "block",
-        )}>
-          <div className="mx-auto max-w-3xl">
-            <div className="mb-3 flex items-center justify-between px-1">
-              <span className="text-xs font-semibold tracking-[0.14em] text-[#777a71]">正文编辑</span>
-              <span className="text-[10px] text-[#93958e]">支持直接粘贴富文本</span>
-            </div>
-            <div className="overflow-hidden rounded-lg border border-[#cbc3b5] bg-[#fffdf8] shadow-[0_8px_30px_rgba(31,33,29,0.08)]">
-              <input
-                value={title}
-                onChange={(event) => setTitle(event.target.value)}
-                placeholder="输入文章标题"
-                className="w-full border-0 border-b border-[#e1dacd] bg-white px-5 py-5 font-display text-2xl font-bold text-[#242620] outline-none placeholder:text-[#aaa79d] sm:px-8 sm:py-7 sm:text-3xl"
-              />
-              <TiptapEditor content={content} onChange={setContent} />
-            </div>
-          </div>
-        </main>
-
-        <aside className={cn(
-          "border-l border-[#d2cabb] bg-[#ddd6ca] p-5 xl:block",
-          mobileView === "preview" ? "block border-l-0" : "hidden",
-        )}>
-          <div className="sticky top-20">
-            <div className="mb-4 flex items-center justify-between">
-              <div>
-                <p className="text-xs font-bold tracking-[0.14em] text-[#5f625a]">手机预览</p>
-                <p className="mt-1 text-[10px] text-[#85877f]">接近公众号正文宽度</p>
-              </div>
-              <span className="rounded-full bg-[#526653] px-2 py-1 text-[10px] text-white">实时</span>
-            </div>
-            <PhonePreview content={fullContent} styleId={stylePackId} />
-          </div>
-        </aside>
-      </div>
-
-      {toast && (
-        <div className="fixed bottom-5 left-1/2 z-[80] flex -translate-x-1/2 items-center gap-2 rounded-md bg-[#1f211d] px-4 py-3 text-sm text-white shadow-xl">
-          <Check className="h-4 w-4 text-[#e27a60]" />
-          {toast}
-        </div>
-      )}
     </div>
-  );
+    <input ref={fileRef} aria-label="导入 Markdown 或草稿文件" type="file" accept=".md,.markdown,.txt,.json" className="hidden" onChange={(e) => { void importFile(e.target.files?.[0]); e.target.value = ""; }} />
+    {message && <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded border border-[#c8d0c6] bg-white p-3 text-sm leading-6"><span>{message}</span>{copyFailed && <button className="tool-button" onClick={() => download("html")}>下载 HTML 退路</button>}<button aria-label="关闭提示" className="px-2" onClick={() => setMessage("")}>×</button></div>}
+    {!loaded && saveState.startsWith("恢复失败") && <div className="mb-5 rounded border border-red-300 bg-white p-4"><p className="mb-3 text-sm">存储中的旧数据无法解析。可下载原始数据留存后，重新启用工作区。</p><button className="tool-button" onClick={() => { try { const raw = localStorage.getItem(storageKey) || localStorage.getItem("blog-editor-storage") || ""; downloadFile(raw, "moko-recovery-raw.json", "application/json"); } catch { /* Browser storage may be disabled. */ } setLoaded(true); setMessage("已重新启用工作区；若浏览器禁用存储，请通过下载备份保存文章。"); }}>下载原始数据并启用工作区</button></div>}
+    {importOpen && <section className="mb-5 rounded border border-[#d8d1c3] bg-white p-4"><label className="field">Markdown 原稿<textarea value={markdown} onChange={(e) => setMarkdown(e.target.value)} rows={9} placeholder="# 文章标题&#10;&#10;在这里粘贴 Markdown 原稿" /></label><p className="my-3 text-xs text-[#62655d]">支持标题、段落、列表、链接、引用、代码与图片。表格和脚注暂不支持；导入后请检查结构。原稿会保留一份替换前备份。</p><div className="flex gap-2"><button className="tool-button primary" onClick={importMarkdown}>转换并导入</button><button className="tool-button" onClick={() => setImportOpen(false)}>取消导入</button></div></section>}
+    <div className="mb-4 flex gap-2 xl:hidden"><button className="tool-button" aria-pressed={!mobilePreview} onClick={() => setMobilePreview(false)}>编辑正文</button><button className="tool-button" aria-pressed={mobilePreview} onClick={() => setMobilePreview(true)}>手机预览</button></div>
+    <div className="workspace-grid">
+      <section className={mobilePreview ? "hidden xl:block" : ""} aria-label="文章编辑区">
+        <label className="field mb-4">文章标题<input maxLength={200} value={draft.title} onChange={(e) => update({ title: e.target.value })} placeholder="输入文章标题" disabled={!loaded} /></label>
+        {loaded ? <TiptapEditor content={draft.content} onChange={(content) => update({ content })} /> : <p className="py-16">{saveState}</p>}
+        {loaded && !wordCount && <div className="mt-4 rounded border border-dashed border-[#d8d1c3] p-4 text-sm leading-7"><p>粘贴原稿、直接开始写，或导入 Markdown。草稿只保存在此浏览器，建议定期下载备份。</p><button className="tool-button mt-3" onClick={() => replace(sample)}>载入明确标记的示例稿</button></div>}
+      </section>
+      <aside className="space-y-4" aria-label="版式与发布设置">
+        <section className="tool-panel"><h2 className="mb-3 font-semibold">版式</h2><label className="field">文章版式<select value={draft.stylePackId} disabled={!loaded} onChange={(e) => update({ stylePackId: e.target.value })}>{builtInStylePacks.map((s) => <option value={s.id} key={s.id}>{s.name}</option>)}</select></label><p className="mt-3 text-xs leading-6 text-[#62655d]">切换版式只改变显示和导出，不会改写文字。</p></section>
+        <section className="tool-panel"><h2 className="mb-3 font-semibold">导出与恢复</h2><div className="grid gap-2"><button className="tool-button" disabled={!wordCount} onClick={() => download("html")}>下载微信 HTML</button><button className="tool-button" disabled={!wordCount} onClick={() => download("md")}>导出 Markdown</button><button className="tool-button" onClick={() => download("json")}>下载草稿备份 JSON</button></div><details className="mt-4"><summary className="cursor-pointer text-sm">恢复备份（{backups.length}）</summary><p className="my-2 text-xs leading-6">保留最近 5 次替换前版本。恢复也会备份当前稿。</p>{backups.map((item, i) => <button className="tool-button mb-2 w-full text-left" key={item.updatedAt + i} onClick={() => replace(item)}>{item.title || "未命名文章"}<span className="block text-[10px]">{new Date(item.updatedAt).toLocaleString("zh-CN")}</span></button>)}{!backups.length && <p className="text-xs">暂无备份。导入、应用 AI 或新建前会自动保留当前稿。</p>}</details></section>
+        <section className="tool-panel"><h2 className="mb-2 font-semibold">可选 AI 辅助</h2><p className="mb-3 text-xs leading-6 text-[#62655d]">整理段落与结构。生成后先预览，再由你决定是否替换。含图片稿请先整理文字再插图。服务商可能收费。</p><AIProviderDialog config={config} onSave={setConfig} />{busy ? <button className="tool-button mt-4 w-full" onClick={() => requestRef.current?.abort()}>取消请求</button> : <button className="tool-button mt-4 w-full" onClick={generate}>生成排版预览</button>}</section>
+        <Link className="block text-sm underline" href="/guide">使用、隐私与自托管说明</Link>
+      </aside>
+      <section className={"preview-column " + (mobilePreview ? "" : "hidden xl:block")} aria-label="手机预览区"><div className="mb-3 flex items-center justify-between"><h2 className="font-semibold">手机预览</h2><span className="text-xs text-[#62655d]">与导出共用样式</span></div>{loaded && <PhonePreview content={fullContent} styleId={draft.stylePackId} />}<p className="mt-3 text-xs leading-6 text-[#62655d]">微信可能再次处理图片和链接。预览用于检查阅读节奏，发布前请在公众号后台复核。</p></section>
+    </div>
+    {candidate && <section className="mt-6 rounded border-2 border-[#526653] bg-white p-5" aria-label="AI 候选结果"><h2 className="mb-3 text-lg font-semibold">AI 候选排版 · 尚未应用</h2><div className="grid gap-6 md:grid-cols-2"><div><p className="mb-2 text-sm">原稿</p><PhonePreview content={candidate.source} styleId={draft.stylePackId} /></div><div><p className="mb-2 text-sm">候选结果</p><PhonePreview content={candidate.html} styleId={draft.stylePackId} /></div></div><div className="mt-4 flex gap-2"><button className="tool-button primary" onClick={() => { if (draft.content !== candidate.source) { setMessage("原稿已在生成后改动。请丢弃候选并重新生成，避免覆盖新内容。"); return; } replace({ ...draft, content: candidate.html }); }}>应用结果并备份原稿</button><button className="tool-button" onClick={() => setCandidate(null)}>丢弃结果</button></div></section>}
+  </main></div>;
 }

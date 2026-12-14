@@ -1,3 +1,4 @@
+import { blobToDataUrl, getLocalVideo, isDirectVideo, mediaAlign, mediaWidth } from "@/lib/media";
 import { getStylePackById } from "@/lib/styles";
 import { plainText, sanitizeContent } from "@/lib/content";
 
@@ -16,6 +17,22 @@ export function exportToWechatHTML(content: string, stylePackId: string): string
   apply("h3", { fontSize: typography.headingSizes[2], color: colors.secondary, margin: "24px 0 14px", lineHeight: "1.5", fontWeight: "700" });
   apply("p", { fontSize: typography.bodySize, lineHeight: String(typography.lineHeight), margin: "0 0 " + spacing.paragraphGap });
   apply("blockquote", { borderLeft: "3px solid " + colors.accent, padding: "12px 16px", margin: "20px 0", color: colors.secondary });
+  root.querySelectorAll<HTMLElement>('figure[data-moko-image]').forEach((figure) => {
+    const align = mediaAlign(figure.getAttribute("data-align"));
+    Object.assign(figure.style, { width: mediaWidth(figure.getAttribute("data-width")) + "%", margin: "20px " + (align === "right" ? "0" : "auto") + " 20px " + (align === "left" ? "0" : "auto") });
+    const img = figure.querySelector("img"); if (img) img.style.width = "100%";
+  });
+  root.querySelectorAll<HTMLElement>('figure[data-moko-video="true"]').forEach((figure, i) => {
+    const title = figure.getAttribute("data-video-title") || "未命名视频";
+    const src = figure.getAttribute("data-video-src");
+    const label = doc.createElement("p"); label.textContent = "【视频待插入 " + (i + 1) + "：" + title + "】";
+    const note = doc.createElement("p"); note.textContent = "请在公众号后台使用「视频」工具，在此位置插入视频后删除本提示。";
+    figure.replaceChildren(label, note);
+    if (src) { const link = doc.createElement("a"); link.href = src; link.textContent = "视频来源：" + src; figure.append(link); }
+    else { const name = doc.createElement("p"); name.textContent = "本地文件：" + (figure.getAttribute("data-file-name") || title); figure.append(name); }
+    Object.assign(figure.style, { border: "1px dashed " + colors.accent, padding: "16px", margin: "20px 0" });
+  });
+  apply("figcaption", { fontSize: "13px", color: colors.secondary, textAlign: "center", lineHeight: "1.7", margin: "8px 0 16px" });
   apply("img", { display: "block", maxWidth: "100%", height: "auto", margin: "20px auto" });
   apply("strong,b", { fontWeight: "700", color: colors.primary });
   apply("ul,ol", { paddingLeft: "24px", margin: "0 0 20px" });
@@ -66,4 +83,29 @@ export function downloadFile(content: string | Blob, filename: string, mimeType 
   link.click();
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function exportToStandaloneHTML(content: string, stylePackId: string): Promise<string> {
+  const doc = new DOMParser().parseFromString(exportToWechatHTML(content, stylePackId), "text/html");
+  let totalVideoBytes = 0;
+  for (const figure of Array.from(doc.querySelectorAll<HTMLElement>('figure[data-moko-video="true"]'))) {
+    const mediaId = figure.getAttribute("data-media-id") || "";
+    let src = figure.getAttribute("data-video-src") || "";
+    if (mediaId) {
+      const item = await getLocalVideo(mediaId);
+      if (!item) throw new Error("缺少本地视频原文件，请重新选择视频后导出");
+      totalVideoBytes += item.blob.size;
+      if (totalVideoBytes > 60 * 1024 * 1024) throw new Error("本地视频总量超过 60 MB，请分开导出或单独保存视频");
+      src = await blobToDataUrl(item.blob);
+    }
+    if (!mediaId && !isDirectVideo(src)) continue;
+    const player = doc.createElement("video");
+    player.src = src; player.controls = true; player.preload = "metadata"; player.setAttribute("playsinline", "");
+    player.style.cssText = "display:block;width:100%;height:auto";
+    const caption = doc.createElement("figcaption"); caption.textContent = figure.getAttribute("data-video-title") || "视频";
+    figure.replaceChildren(player, caption);
+  }
+  doc.querySelectorAll("[data-media-id]").forEach((el) => el.removeAttribute("data-media-id"));
+  doc.querySelector('meta[http-equiv="Content-Security-Policy"]')?.setAttribute("content", "default-src 'none'; img-src https: data:; media-src https: data:; style-src 'unsafe-inline'");
+  return "<!DOCTYPE html>" + doc.documentElement.outerHTML;
 }

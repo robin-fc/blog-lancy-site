@@ -4,11 +4,12 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Header } from "@/components/layout/header";
 import { TiptapEditor } from "@/components/editor/tiptap-editor";
+import { MediaPublishPanel } from "@/components/editor/media-publish-panel";
 import { PhonePreview } from "@/components/editor/phone-preview";
 import { AIProviderDialog } from "@/components/editor/ai-provider-dialog";
 import { builtInStylePacks } from "@/lib/styles";
 import { escapeHtml, htmlToMarkdown, markdownToHtml, plainText, sanitizeContent } from "@/lib/content";
-import { copyToClipboard, downloadFile, exportToWechatHTML } from "@/lib/export";
+import { copyToClipboard, downloadFile, exportToWechatHTML, exportToStandaloneHTML } from "@/lib/export";
 import { DEFAULT_AI_PROVIDER_CONFIG, validateAIConfig } from "@/lib/ai-providers";
 import { requestLayout } from "@/lib/ai-client";
 
@@ -33,6 +34,7 @@ export default function EditorWorkspace() {
   const [importOpen, setImportOpen] = useState(false);
   const [mobilePreview, setMobilePreview] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
   const [config, setConfig] = useState(DEFAULT_AI_PROVIDER_CONFIG);
   const [busy, setBusy] = useState(false);
   const [candidate, setCandidate] = useState<{ html: string; source: string } | null>(null);
@@ -89,6 +91,7 @@ export default function EditorWorkspace() {
     setMessage("已替换当前稿；可从「恢复备份」找回替换前版本。");
   };
   const fullContent = "<h1>" + escapeHtml(draft.title || "未命名文章") + "</h1>" + draft.content;
+  const hasContent = !!draft.content.replace(/<p><\/p>|\s/g, "");
   const wordCount = loaded ? plainText(draft.content).replace(/\s/g, "").length : 0;
   const filename = (draft.title || "未命名文章").replace(/[\\/:*?"<>|]/g, "-").slice(0, 100);
   const download = (format: "html" | "md" | "json") => {
@@ -96,8 +99,17 @@ export default function EditorWorkspace() {
     downloadFile(text, filename + "." + format, format === "html" ? "text/html" : format === "md" ? "text/markdown" : "application/json");
     setMessage("已发起文件下载，请在浏览器下载列表中确认。");
   };
+  const downloadStandalone = async () => {
+    setExportBusy(true);
+    try {
+      const html = await exportToStandaloneHTML(fullContent, draft.stylePackId);
+      downloadFile(html, filename + "-网页含视频.html");
+      setMessage("已发起网页 HTML 下载。本地视频嵌入此文件；此格式用于网页查看，不是公众号原生视频上传。");
+    } catch (error) { setMessage(error instanceof Error ? error.message : "视频 HTML 导出失败，请重试"); }
+    finally { setExportBusy(false); }
+  };
   const copy = async () => {
-    try { await copyToClipboard(exportToWechatHTML(fullContent, draft.stylePackId)); setCopyFailed(false); setMessage("已复制富文本。请粘贴到公众号后台，发布前再次核对图片与格式。"); }
+    try { await copyToClipboard(exportToWechatHTML(fullContent, draft.stylePackId)); setCopyFailed(false); setMessage("已复制富文本。请粘贴到公众号后台；若有视频，请按“视频待插入”标记在后台插入视频，再删除提示。图片须逐项核对。"); }
     catch { setCopyFailed(true); setMessage("复制未成功：浏览器未允许剪贴板操作。请下载 HTML，打开后选中正文并复制。"); }
   };
   const importMarkdown = () => {
@@ -144,7 +156,7 @@ export default function EditorWorkspace() {
         <button className="tool-button" disabled={!loaded} onClick={() => replace(emptyDraft)}>新建空白稿</button>
         <button className="tool-button" disabled={!loaded} onClick={() => setImportOpen((v) => !v)}>导入 Markdown</button>
         <button className="tool-button" disabled={!loaded} onClick={() => fileRef.current?.click()}>打开文件</button>
-        <button className="tool-button primary" disabled={!wordCount} onClick={copy}>复制到公众号</button>
+        <button className="tool-button primary" disabled={!hasContent} onClick={copy}>复制到公众号</button>
       </div>
     </div>
     <input ref={fileRef} aria-label="导入 Markdown 或草稿文件" type="file" accept=".md,.markdown,.txt,.json" className="hidden" onChange={(e) => { void importFile(e.target.files?.[0]); e.target.value = ""; }} />
@@ -160,8 +172,9 @@ export default function EditorWorkspace() {
       </section>
       <aside className="space-y-4" aria-label="版式与发布设置">
         <section className="tool-panel"><h2 className="mb-3 font-semibold">版式</h2><label className="field">文章版式<select value={draft.stylePackId} disabled={!loaded} onChange={(e) => update({ stylePackId: e.target.value })}>{builtInStylePacks.map((s) => <option value={s.id} key={s.id}>{s.name}</option>)}</select></label><p className="mt-3 text-xs leading-6 text-[#62655d]">切换版式只改变显示和导出，不会改写文字。</p></section>
-        <section className="tool-panel"><h2 className="mb-3 font-semibold">导出与恢复</h2><div className="grid gap-2"><button className="tool-button" disabled={!wordCount} onClick={() => download("html")}>下载微信 HTML</button><button className="tool-button" disabled={!wordCount} onClick={() => download("md")}>导出 Markdown</button><button className="tool-button" onClick={() => download("json")}>下载草稿备份 JSON</button></div><details className="mt-4"><summary className="cursor-pointer text-sm">恢复备份（{backups.length}）</summary><p className="my-2 text-xs leading-6">保留最近 5 次替换前版本。恢复也会备份当前稿。</p>{backups.map((item, i) => <button className="tool-button mb-2 w-full text-left" key={item.updatedAt + i} onClick={() => replace(item)}>{item.title || "未命名文章"}<span className="block text-[10px]">{new Date(item.updatedAt).toLocaleString("zh-CN")}</span></button>)}{!backups.length && <p className="text-xs">暂无备份。导入、应用 AI 或新建前会自动保留当前稿。</p>}</details></section>
-        <section className="tool-panel"><h2 className="mb-2 font-semibold">可选 AI 辅助</h2><p className="mb-3 text-xs leading-6 text-[#62655d]">整理段落与结构。生成后先预览，再由你决定是否替换。含图片稿请先整理文字再插图。服务商可能收费。</p><AIProviderDialog config={config} onSave={setConfig} />{busy ? <button className="tool-button mt-4 w-full" onClick={() => requestRef.current?.abort()}>取消请求</button> : <button className="tool-button mt-4 w-full" onClick={generate}>生成排版预览</button>}</section>
+        <section className="tool-panel"><h2 className="mb-3 font-semibold">导出与恢复</h2><div className="grid gap-2"><button className="tool-button" disabled={!hasContent} onClick={() => download("html")}>下载微信 HTML</button><button className="tool-button" disabled={!hasContent} onClick={() => download("md")}>导出 Markdown</button><button className="tool-button" disabled={!hasContent || exportBusy} onClick={() => void downloadStandalone()}>{exportBusy ? "正在准备视频 HTML…" : "导出网页 HTML（含视频）"}</button><button className="tool-button" onClick={() => download("json")}>下载草稿备份 JSON</button></div><details className="mt-4"><summary className="cursor-pointer text-sm">恢复备份（{backups.length}）</summary><p className="my-2 text-xs leading-6">保留最近 5 次替换前版本。恢复也会备份当前稿。</p>{backups.map((item, i) => <button className="tool-button mb-2 w-full text-left" key={item.updatedAt + i} onClick={() => replace(item)}>{item.title || "未命名文章"}<span className="block text-[10px]">{new Date(item.updatedAt).toLocaleString("zh-CN")}</span></button>)}{!backups.length && <p className="text-xs">暂无备份。导入、应用 AI 或新建前会自动保留当前稿。</p>}</details></section>
+        <section className="tool-panel"><h2 className="mb-2 font-semibold">可选 AI 辅助</h2><p className="mb-3 text-xs leading-6 text-[#62655d]">整理段落与结构。生成后先预览，再由你决定是否替换。含图片、视频稿请先整理文字再插入素材。服务商可能收费。</p><AIProviderDialog config={config} onSave={setConfig} />{busy ? <button className="tool-button mt-4 w-full" onClick={() => requestRef.current?.abort()}>取消请求</button> : <button className="tool-button mt-4 w-full" onClick={generate}>生成排版预览</button>}</section>
+        {loaded && <MediaPublishPanel content={draft.content} />}
         <Link className="block text-sm underline" href="/guide">使用、隐私与自托管说明</Link>
       </aside>
       <section className={"preview-column " + (mobilePreview ? "" : "hidden xl:block")} aria-label="手机预览区"><div className="mb-3 flex items-center justify-between"><h2 className="font-semibold">手机预览</h2><span className="text-xs text-[#62655d]">与导出共用样式</span></div>{loaded && <PhonePreview content={fullContent} styleId={draft.stylePackId} />}<p className="mt-3 text-xs leading-6 text-[#62655d]">微信可能再次处理图片和链接。预览用于检查阅读节奏，发布前请在公众号后台复核。</p></section>

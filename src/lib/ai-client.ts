@@ -24,6 +24,7 @@ export async function readLimitedJson(response: Response, maxBytes = 256000): Pr
 export async function requestLayout(config: AIProviderConfig, content: string, signal: AbortSignal): Promise<string> {
   const invalid = validateAIConfig(config);
   if (invalid) throw new Error(invalid);
+  if (/data-moko-video/i.test(content)) throw new Error("含视频稿件暂不支持全文 AI 辅助，避免丢失素材位置；请先整理文字再插入视频");
   if (/<img\b/i.test(content)) throw new Error("含图片稿件暂不支持全文 AI 辅助，以免改变图片位置。请先整理文字再插入图片；本地排版和导出照常可用");
   if (content.length > 60000) throw new Error("单次辅助最多支持 60000 个字符");
   const headers: Record<string, string> = { "Content-Type": "application/json" };

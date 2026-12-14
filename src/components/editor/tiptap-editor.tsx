@@ -8,9 +8,12 @@ import Underline from '@tiptap/extension-underline'
 import TextAlign from '@tiptap/extension-text-align'
 import Highlight from '@tiptap/extension-highlight'
 import LinkExtension from '@tiptap/extension-link'
-import ImageExtension from '@tiptap/extension-image'
+import { ArticleImage, ArticleVideo } from '@/components/editor/media-nodes'
+import { MediaDialog } from '@/components/editor/media-dialog'
+import { prepareImage } from '@/lib/media'
 import { useRef, useEffect, useCallback, useState } from 'react'
 import type { Editor } from '@tiptap/react'
+import type { Transaction } from '@tiptap/pm/state'
 
 import { sanitizeContent } from '@/lib/content'
 
@@ -23,6 +26,47 @@ interface TiptapEditorProps {
 export function TiptapEditor({ content, onChange, onEditorReady }: TiptapEditorProps) {
   const isExternalUpdate = useRef(false)
   const [imageError, setImageError] = useState('')
+  const [mediaDialog, setMediaDialog] = useState<"image" | "video" | null>(null)
+  const [imageBusy, setImageBusy] = useState(false)
+  const editorRef = useRef<Editor | null>(null)
+  const cancelImages = useRef(false)
+  const processingImages = useRef(false)
+  const processImages = useCallback(async (files: File[]) => {
+    const activeEditor = editorRef.current
+    if (!activeEditor || processingImages.current) throw new Error('请等待当前图片处理结束')
+    if (files.length > 8) throw new Error('一次最多插入 8 张图片，请分批选择')
+    processingImages.current = true
+    cancelImages.current = false
+    setImageBusy(true)
+    setImageError('正在读取并处理图片…')
+    let bookmark = activeEditor.state.selection.getBookmark()
+    const track = ({ transaction }: { transaction: Transaction }) => { bookmark = bookmark.map(transaction.mapping) }
+    activeEditor.on('transaction', track)
+    try {
+      const nodes: { type: string; attrs?: Record<string, unknown> }[] = []
+      const errors: string[] = []
+      let total = activeEditor.getHTML().length
+      for (const file of files) {
+        if (cancelImages.current || activeEditor.isDestroyed) return
+        try {
+          const src = await prepareImage(file)
+          if (total + src.length > 4000000) throw new Error('文章嵌入图片已达到约 3 MB，建议使用 HTTPS 图片链接，或先压缩图片')
+          total += src.length
+          nodes.push({ type: 'image', attrs: { src, alt: file.name.slice(0, 200), caption: '', widthPercent: 100, alignment: 'center' } })
+        } catch (e) { errors.push(file.name + '：' + (e instanceof Error ? e.message : '读取失败')) }
+      }
+      if (cancelImages.current || activeEditor.isDestroyed) return
+      if (!nodes.length) throw new Error(errors.join('；') || '没有可插入的图片')
+      const selection = bookmark.resolve(activeEditor.state.doc)
+      activeEditor.chain().focus().insertContentAt({ from: selection.from, to: selection.to }, [...nodes, { type: 'paragraph' }]).run()
+      setImageError('已插入 ' + nodes.length + ' 张图片，仅保存在本机草稿。' + (errors.length ? ' 部分失败：' + errors.join('；') : '选中图片后可编辑说明、宽度和对齐。'))
+    } finally {
+      activeEditor.off('transaction', track)
+      processingImages.current = false
+      setImageBusy(false)
+    }
+  }, [])
+
 
   const editor = useEditor({
     immediatelyRender: false,
@@ -49,15 +93,28 @@ export function TiptapEditor({ content, onChange, onEditorReady }: TiptapEditorP
           class: 'text-[#b23c22] underline cursor-pointer',
         },
       }),
-      ImageExtension.configure({
-        allowBase64: true,
-        HTMLAttributes: {
-          class: 'max-w-full rounded',
-        },
-      }),
+      ArticleImage,
+      ArticleVideo,
     ],
     content: sanitizeContent(content),
     editorProps: {
+      handlePaste: (_view, event) => {
+        const files = Array.from(event.clipboardData?.files || [])
+        const richText = new DOMParser().parseFromString(event.clipboardData?.getData('text/html') || '', 'text/html').body.textContent?.trim()
+        if (!files.length || richText) return false
+        event.preventDefault()
+        void processImages(files).catch((error: Error) => setImageError(error.message))
+        return true
+      },
+      handleDrop: (view, event) => {
+        const files = Array.from(event.dataTransfer?.files || [])
+        if (!files.length) return false
+        event.preventDefault()
+        const position = view.posAtCoords({ left: event.clientX, top: event.clientY })
+        if (position) editorRef.current?.commands.setTextSelection(position.pos)
+        void processImages(files).catch((error: Error) => setImageError(error.message))
+        return true
+      },
       transformPastedHTML: (html) => sanitizeContent(html),
       attributes: {
         class: 'tiptap',
@@ -77,6 +134,7 @@ export function TiptapEditor({ content, onChange, onEditorReady }: TiptapEditorP
   })
 
   useEditorState({ editor, selector: ({ editor }) => editor?.state })
+  useEffect(() => { editorRef.current = editor; return () => { cancelImages.current = true; editorRef.current = null } }, [editor])
 
   // 监听外部内容变化
   useEffect(() => {
@@ -94,23 +152,6 @@ export function TiptapEditor({ content, onChange, onEditorReady }: TiptapEditorP
     }
   }, [editor, onEditorReady])
 
-  const handleImageUpload = useCallback(() => {
-    const input = document.createElement('input')
-    input.type = 'file'
-    input.accept = 'image/png,image/jpeg,image/gif,image/webp'
-    input.onchange = async (e) => {
-      const file = (e.target as HTMLInputElement).files?.[0]
-      if (!file || !editor) return
-
-      if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type) || file.size > 1024 * 1024) { setImageError('请选择不超过 1 MB 的 PNG、JPEG、GIF 或 WebP 图片'); return }
-      const reader = new FileReader()
-      reader.onload = () => { editor.chain().focus().setImage({ src: String(reader.result), alt: file.name }).run(); setImageError('图片已嵌入草稿，发布前请在微信后台核对') }
-      reader.onerror = () => setImageError('图片读取失败，请重新选择')
-      reader.readAsDataURL(file)
-    }
-    input.click()
-  }, [editor])
-
   const addLink = useCallback(() => {
     if (!editor) return
     const url = window.prompt('输入链接地址：')
@@ -121,6 +162,14 @@ export function TiptapEditor({ content, onChange, onEditorReady }: TiptapEditorP
 
   return (
     <div className="overflow-hidden rounded-md border border-[#d8d1c3] bg-white">
+      <div className="flex flex-wrap items-center gap-2 border-b border-[#ded7ca] bg-white p-3" aria-label="图片与视频工具">
+        <button type="button" className="tool-button" disabled={!editor || imageBusy} onClick={() => setMediaDialog('image')}>图片</button>
+        <button type="button" className="tool-button" disabled={!editor || imageBusy} onClick={() => setMediaDialog('video')}>视频</button>
+        <button type="button" className="tool-button" disabled={!editor?.isActive('image') && !editor?.isActive('articleVideo')} onClick={() => setMediaDialog(editor?.isActive('articleVideo') ? 'video' : 'image')}>编辑选中素材</button>
+        <button type="button" className="tool-button" disabled={!editor?.isActive('image') && !editor?.isActive('articleVideo')} onClick={() => editor?.chain().focus().deleteSelection().run()}>移除选中素材</button>
+        {imageBusy && <button type="button" className="tool-button" onClick={() => { cancelImages.current = true; setImageError('已取消图片处理，正文保持不变') }}>取消图片处理</button>}
+      </div>
+      {mediaDialog && editor && <MediaDialog key={mediaDialog} kind={mediaDialog} editor={editor} onImages={processImages} onClose={() => { cancelImages.current = true; setMediaDialog(null); editor.commands.focus() }} />}
       {/* 工具栏 */}
       <div className="sticky top-0 z-10 flex min-h-11 items-center gap-0.5 overflow-x-auto border-b border-[#ded7ca] bg-[#f4efe5] px-3 py-1.5">
         {/* 撤销/重做 */}
@@ -189,7 +238,7 @@ export function TiptapEditor({ content, onChange, onEditorReady }: TiptapEditorP
         <ToolBtn title="插入链接" onClick={addLink}>
           链接
         </ToolBtn>
-        <ToolBtn title="插入图片" onClick={handleImageUpload}>
+        <ToolBtn title="插入图片" onClick={() => setMediaDialog("image")}>
           图片
         </ToolBtn>
         <ToolBtn title="分割线" onClick={() => editor?.chain().focus().setHorizontalRule().run()}>
